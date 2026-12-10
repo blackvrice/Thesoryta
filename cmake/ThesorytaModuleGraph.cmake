@@ -32,7 +32,7 @@ set(THESORYTA_MODULES
 
 set(THESORYTA_MODULE_DEPS_Core "")
 set(THESORYTA_MODULE_DEPS_VFS Core)
-set(THESORYTA_MODULE_DEPS_Registry Core)
+set(THESORYTA_MODULE_DEPS_Registry Core VFS)
 set(THESORYTA_MODULE_DEPS_Dependency Core)
 set(THESORYTA_MODULE_DEPS_Cache Core)
 set(THESORYTA_MODULE_DEPS_Package Core VFS)
@@ -41,7 +41,7 @@ set(THESORYTA_MODULE_DEPS_Manager Core VFS Registry Dependency Cache Package Wat
 
 set(THESORYTA_MODULE_AXIONTELA_DEPS_Core Base Utility)
 set(THESORYTA_MODULE_AXIONTELA_DEPS_VFS Base IO Text)
-set(THESORYTA_MODULE_AXIONTELA_DEPS_Registry Base IO Serialization Utility)
+set(THESORYTA_MODULE_AXIONTELA_DEPS_Registry Base IO Serialization Utility Task)
 set(THESORYTA_MODULE_AXIONTELA_DEPS_Dependency Base)
 set(THESORYTA_MODULE_AXIONTELA_DEPS_Cache Base IO Utility)
 set(THESORYTA_MODULE_AXIONTELA_DEPS_Package Base IO Serialization Utility)
