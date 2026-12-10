@@ -40,6 +40,11 @@ add_library(thesoryta_sanitizers INTERFACE)
 if(THESORYTA_ENABLE_SANITIZERS)
     if(MSVC)
         add_compile_options(/fsanitize=address)
+        # 미리 빌드된 Axiontela 패키지는 ASan 없이 빌드된다. MSVC STL 의 컨테이너 주석 (annotate_string/vector) 은
+        # 모든 오브젝트가 같아야 링크된다 — 섞일 때는 끈다 (Microsoft 문서의 방법). 힙 · 스택 · 해제 후 사용 검사는 그대로.
+        if(NOT THESORYTA_AXIONTELA_MODE STREQUAL "SOURCE")
+            add_compile_definitions(_DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION)
+        endif()
     else()
         add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
         add_link_options(-fsanitize=address,undefined)
