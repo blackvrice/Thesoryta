@@ -1,0 +1,17 @@
+# thesoryta — 명령줄 도구 (scan · pack · unpack · inspect · verify · duplicates · diff · cache)
+if(NOT TARGET ThesorytaManager)
+    message(STATUS "Thesoryta: CLI needs every module — skipped")
+    return()
+endif()
+add_executable(thesoryta main.cpp)
+target_link_libraries(thesoryta PRIVATE Thesoryta::Asset thesoryta_warnings thesoryta_sanitizers)
+set_target_properties(thesoryta PROPERTIES FOLDER "Thesoryta/Tools")
+if(THESORYTA_INSTALL)
+    install(TARGETS thesoryta RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Tools)
+endif()
+if(THESORYTA_BUILD_TESTS)
+    # 명령줄 계약 (종료 코드 · JSON) 시험
+    add_test(NAME CliSmoke COMMAND "${CMAKE_COMMAND}" -DCLI=$<TARGET_FILE:thesoryta> -DWORK=${CMAKE_CURRENT_BINARY_DIR}/smoke
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/smoke_test.cmake")
+    set_tests_properties(CliSmoke PROPERTIES LABELS "cli")
+endif()
