@@ -1,0 +1,38 @@
+#pragma once
+// 생성된 파일 (cmake/Version.hpp.in). 고치지 않는다.
+// Thesoryta 버전 · 빌드 식별 · ABI 태그 (Axiontela 와 같은 방식).
+//
+// ABI: 모든 선언은 inline namespace `thesoryta::abi_v<MAJOR>_<MINOR>` 안에 있다 → 버전이 다른 헤더 · 라이브러리를 섞으면
+// 링크 오류가 난다. 사용자는 계속 `thesoryta::` 로 쓴다. MSVC 는 detect_mismatch 로 명확한 링크 오류를 추가로 낸다.
+// 새 헤더는 base/Types.hpp 를 include 하고 `namespace thesoryta::inline THESORYTA_ABI_NAMESPACE {` 로 연다.
+
+#include <axiontela/base/Version.hpp>
+
+#define THESORYTA_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define THESORYTA_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define THESORYTA_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define THESORYTA_VERSION_STRING "@PROJECT_VERSION@"
+#define THESORYTA_GIT_COMMIT "@THESORYTA_GIT_COMMIT@"
+#define THESORYTA_ABI_TAG "@PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@"
+#define THESORYTA_ABI_NAMESPACE abi_v@PROJECT_VERSION_MAJOR@_@PROJECT_VERSION_MINOR@
+// 빌드에 쓴 Axiontela (axiontela.lock.json). 소비자가 다른 ABI 의 Axiontela 를 섞으면 Axiontela 쪽 detect_mismatch 가 막는다.
+#define THESORYTA_AXIONTELA_VERSION "@THESORYTA_AXIONTELA_VERSION@"
+
+#if defined(_MSC_VER)
+#pragma detect_mismatch("thesoryta_abi", THESORYTA_ABI_TAG)
+#endif
+
+namespace thesoryta::inline THESORYTA_ABI_NAMESPACE {
+
+struct SdkVersion {
+    int major;
+    int minor;
+    int patch;
+};
+
+inline constexpr SdkVersion kSdkVersion{THESORYTA_VERSION_MAJOR, THESORYTA_VERSION_MINOR, THESORYTA_VERSION_PATCH};
+inline constexpr const char* kSdkVersionString = THESORYTA_VERSION_STRING;
+inline constexpr const char* kSdkGitCommit = THESORYTA_GIT_COMMIT;
+inline constexpr const char* kAxiontelaVersionString = THESORYTA_AXIONTELA_VERSION;
+
+} // namespace thesoryta

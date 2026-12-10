@@ -1,0 +1,107 @@
+# 모듈 의존 검사 (Axiontela tools/check_module_deps.cmake 와 같은 방식 + Thesoryta 규칙):
+#   1. include/thesoryta/<m> · src/<m> 의 #include <thesoryta/<x>/...> 가 그래프 (cmake/ThesorytaModuleGraph.cmake) 의 직접 의존
+#      (또는 자기 자신) 인가
+#   2. #include <axiontela/<x>/...> 가 THESORYTA_MODULE_AXIONTELA_DEPS_<m> 에 있는가
+#   3. 포맷 모듈이 다른 포맷 모듈을 include 하지 않는가
+#   4. 공개 헤더가 운영체제 헤더 (windows.h 등) · Sandbox 경로 · 서드파티 (nlohmann 등) 를 include 하지 않는가
+#   5. 그래프에 없는 모듈 디렉터리가 없는가
+#   cmake -DTHESORYTA_ROOT=<저장소> -P tools/check_module_deps.cmake      위반이 있으면 FATAL_ERROR (종료 코드 1)
+
+cmake_minimum_required(VERSION 3.28)
+
+if(NOT THESORYTA_ROOT)
+    set(THESORYTA_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
+endif()
+get_filename_component(THESORYTA_ROOT "${THESORYTA_ROOT}" ABSOLUTE) # file(RELATIVE_PATH) 는 절대 경로가 필요하다
+include("${THESORYTA_ROOT}/cmake/ThesorytaModuleGraph.cmake")
+
+set(violations "")
+set(known_dirs "")
+foreach(module IN LISTS THESORYTA_MODULES)
+    string(TOLOWER "${module}" dir)
+    list(APPEND known_dirs ${dir})
+endforeach()
+set(format_dirs "")
+foreach(module IN LISTS THESORYTA_FORMAT_MODULES)
+    string(TOLOWER "${module}" dir)
+    list(APPEND format_dirs ${dir})
+endforeach()
+
+set(forbidden_public "windows[.]h|unistd[.]h|pthread[.]h|dlfcn[.]h|nlohmann/|rapidjson/|simdjson|yaml-cpp/|pugixml|tinyxml")
+
+foreach(module IN LISTS THESORYTA_MODULES)
+    string(TOLOWER "${module}" dir)
+    set(allowed ${dir})
+    foreach(dep IN LISTS THESORYTA_MODULE_DEPS_${module})
+        string(TOLOWER "${dep}" depdir)
+        list(APPEND allowed ${depdir})
+    endforeach()
+    set(allowed_ax "")
+    foreach(dep IN LISTS THESORYTA_MODULE_AXIONTELA_DEPS_${module})
+        string(TOLOWER "${dep}" depdir)
+        list(APPEND allowed_ax ${depdir})
+    endforeach()
+
+    file(GLOB_RECURSE files
+        "${THESORYTA_ROOT}/include/thesoryta/${dir}/*.hpp"
+        "${THESORYTA_ROOT}/src/${dir}/*.hpp"
+        "${THESORYTA_ROOT}/src/${dir}/*.cpp")
+    foreach(file IN LISTS files)
+        file(STRINGS "${file}" includes REGEX "^[ \t]*#[ \t]*include")
+        file(RELATIVE_PATH rel "${THESORYTA_ROOT}" "${file}")
+        foreach(line IN LISTS includes)
+            if(line MATCHES "<thesoryta/([a-z]+)/")
+                set(target_dir "${CMAKE_MATCH_1}")
+                if(NOT target_dir IN_LIST known_dirs)
+                    list(APPEND violations "${rel}: includes unknown module '${target_dir}'")
+                elseif(NOT target_dir IN_LIST allowed)
+                    list(APPEND violations "${rel}: module ${module} may not include '${target_dir}' (allowed: ${allowed})")
+                endif()
+                if(dir IN_LIST format_dirs AND target_dir IN_LIST format_dirs AND NOT target_dir STREQUAL dir)
+                    list(APPEND violations "${rel}: format module ${module} includes another format module '${target_dir}'")
+                endif()
+            elseif(line MATCHES "<axiontela/([a-z]+)/")
+                set(target_dir "${CMAKE_MATCH_1}")
+                if(NOT target_dir IN_LIST allowed_ax)
+                    list(APPEND violations "${rel}: module ${module} may not include axiontela/${target_dir} (allowed: ${allowed_ax})")
+                endif()
+            elseif(line MATCHES "\"(foundation|core|platform|network|render|editor)/")
+                list(APPEND violations "${rel}: includes a Sandbox path: ${line}")
+            endif()
+            if(rel MATCHES "^include/" AND line MATCHES "[<\"](${forbidden_public})")
+                list(APPEND violations "${rel}: public header includes an OS/third-party header: ${line}")
+            endif()
+        endforeach()
+    endforeach()
+endforeach()
+
+file(GLOB public_dirs LIST_DIRECTORIES true "${THESORYTA_ROOT}/include/thesoryta/*")
+foreach(path IN LISTS public_dirs)
+    if(IS_DIRECTORY "${path}")
+        get_filename_component(name "${path}" NAME)
+        if(NOT name IN_LIST known_dirs)
+            list(APPEND violations "include/thesoryta/${name}: directory is not a module in cmake/ThesorytaModuleGraph.cmake")
+        endif()
+    endif()
+endforeach()
+
+# 그래프 자체: 의존은 앞선 모듈이어야 한다 (순환 금지)
+set(seen "")
+foreach(module IN LISTS THESORYTA_MODULES)
+    foreach(dep IN LISTS THESORYTA_MODULE_DEPS_${module})
+        if(NOT dep IN_LIST seen)
+            list(APPEND violations "graph: ${module} depends on ${dep}, which is not listed before it (cycle or bad order)")
+        endif()
+        if(module IN_LIST THESORYTA_FORMAT_MODULES AND dep IN_LIST THESORYTA_FORMAT_MODULES)
+            list(APPEND violations "graph: format module ${module} depends on format module ${dep}")
+        endif()
+    endforeach()
+    list(APPEND seen ${module})
+endforeach()
+
+if(violations)
+    list(JOIN violations "\n  " text)
+    message(FATAL_ERROR "Module dependency violations:\n  ${text}")
+endif()
+list(LENGTH THESORYTA_MODULES count)
+message(STATUS "Module dependencies OK (${count} modules)")
