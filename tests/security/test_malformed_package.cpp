@@ -174,11 +174,33 @@ TEST_CASE("security: lying compressed chunks fail on read, not crash") {
         CHECK(bytes.error().code == ErrorCode::ValidationFailed);
     }
     SUBCASE("content hash lies") {
+        // 무압축 청크는 청크 해시가 바이트를 덮는다 — read 는 내용 해시를 다시 재지 않고, verify 가 어긋남을 찾는다
         Forge f;
         auto e = entryFor(f, "x", bytesN(100, 1));
         e.hash[0] ^= 1;
         f.entries.push_back(e);
         auto r = openForged(dir, f);
+        REQUIRE(r);
+        CHECK((*r)->read("x"));
+        CHECK(!(*r)->verify().ok());
+    }
+    SUBCASE("content hash lies on a compressed entry") {
+        Forge f;
+        std::vector<u8> stored = {100, 1};
+        ForgeChunk c;
+        c.stored = stored.size();
+        c.raw = 100;
+        c.codec = kRleCodecId;
+        c.hash = ContentHash::of(stored).bytes;
+        f.data = stored;
+        f.chunks.push_back(c);
+        ForgeEntry e;
+        e.path = "x";
+        e.size = 100;
+        e.hash = ContentHash::of(bytesN(100, 2)).bytes; // 풀면 1 이 100 개 — 다르다
+        e.chunks = {0};
+        f.entries.push_back(e);
+        auto r = openForged(dir, f, {.codecs = codecs});
         REQUIRE(r);
         CHECK((*r)->read("x").error().code == ErrorCode::ValidationFailed);
     }

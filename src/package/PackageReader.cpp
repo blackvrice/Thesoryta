@@ -318,6 +318,14 @@ Result<void> PackageReader::readChunk(u32 index, std::span<u8> raw) const {
 }
 
 Result<std::vector<u8>> PackageReader::read(const PackageEntry& entry) const {
+    bool compressed = false;
+    for (const u32 idx : entry.chunks) {
+        compressed = compressed || m_chunks[idx].codec != codec_ids::kNone;
+    }
+    return readEntry(entry, compressed);
+}
+
+Result<std::vector<u8>> PackageReader::readEntry(const PackageEntry& entry, bool checkContent) const {
     if (entry.removed) {
         return makeError(ErrorCode::NotFound, "package: entry is a removal marker", entry.path);
     }
@@ -332,10 +340,38 @@ Result<std::vector<u8>> PackageReader::read(const PackageEntry& entry) const {
         }
         at += n;
     }
-    if (ContentHash::of(out) != entry.contentHash) {
+    if (checkContent && ContentHash::of(out) != entry.contentHash) {
         return makeError(ErrorCode::ValidationFailed, "package: content hash mismatch", entry.path);
     }
     return out;
+}
+
+Result<std::shared_ptr<const std::vector<u8>>> PackageReader::cachedChunk(u32 index) const {
+    if (m_options.chunkCacheBytes > 0) {
+        std::lock_guard lock(m_cacheMutex);
+        if (auto it = m_cacheIndex.find(index); it != m_cacheIndex.end()) {
+            m_cacheLru.splice(m_cacheLru.begin(), m_cacheLru, it->second);
+            return it->second->second;
+        }
+    }
+    auto raw = std::make_shared<std::vector<u8>>(m_chunks[index].rawBytes);
+    if (auto ok = readChunk(index, *raw); !ok) {
+        return std::unexpected(ok.error());
+    }
+    if (m_options.chunkCacheBytes >= raw->size()) {
+        std::lock_guard lock(m_cacheMutex);
+        if (!m_cacheIndex.contains(index)) {
+            m_cacheLru.emplace_front(index, raw);
+            m_cacheIndex.emplace(index, m_cacheLru.begin());
+            m_cacheBytes += raw->size();
+            while (m_cacheBytes > m_options.chunkCacheBytes && !m_cacheLru.empty()) {
+                m_cacheBytes -= m_cacheLru.back().second->size();
+                m_cacheIndex.erase(m_cacheLru.back().first);
+                m_cacheLru.pop_back();
+            }
+        }
+    }
+    return std::shared_ptr<const std::vector<u8>>(std::move(raw));
 }
 
 Result<std::vector<u8>> PackageReader::read(std::string_view path) const {
@@ -356,7 +392,6 @@ Result<usize> PackageReader::readRange(const PackageEntry& entry, u64 offset, st
     const usize want = static_cast<usize>(std::min<u64>(dst.size(), entry.size - offset));
     const u64 cb = m_info.chunkBytes;
     usize done = 0;
-    std::vector<u8> scratch;
     while (done < want) {
         const u64 pos = offset + done;
         const usize k = static_cast<usize>(pos / cb);
@@ -370,11 +405,11 @@ Result<usize> PackageReader::readRange(const PackageEntry& entry, u64 offset, st
                 return std::unexpected(ok.error());
             }
         } else {
-            scratch.resize(rawBytes);
-            if (auto ok = readChunk(idx, scratch); !ok) {
-                return std::unexpected(ok.error());
+            auto chunk = cachedChunk(idx); // 같은 청크의 다음 작은 읽기는 다시 풀지 않는다
+            if (!chunk) {
+                return std::unexpected(chunk.error());
             }
-            std::memcpy(dst.data() + done, scratch.data() + inChunk, take);
+            std::memcpy(dst.data() + done, (*chunk)->data() + inChunk, take);
         }
         done += take;
     }
@@ -404,7 +439,7 @@ PackageVerifyReport PackageReader::verify(axiontela::JobSystem* jobs) const {
             if (e.removed) {
                 continue;
             }
-            auto bytes = read(e);
+            auto bytes = readEntry(e, true);
             std::lock_guard lock(mutex);
             ++report.entriesChecked;
             if (!bytes) {

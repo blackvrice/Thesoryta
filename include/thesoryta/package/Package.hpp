@@ -23,6 +23,8 @@
 
 #include <filesystem>
 #include <functional>
+#include <list>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <span>
@@ -111,6 +113,9 @@ public:
     struct Options {
         SecurityLimits limits{};
         std::shared_ptr<const CompressionRegistry> codecs; // 없으면 기본 (None 만)
+        // 부분 읽기 (readRange · VFS 흘려 읽기) 가 확인한 청크를 이만큼 기억한다 — 같은 청크의 작은 읽기를 다시
+        // 풀고 해시하지 않는다. 0 = 끔
+        u64 chunkCacheBytes = u64{4} << 20;
     };
 
     // 머리 · 목차를 읽고 모든 오프셋 · 크기 · 색인을 검증한다. 데이터는 읽지 않는다
@@ -126,7 +131,8 @@ public:
     [[nodiscard]] bool isDirectory(std::string_view path) const;
     [[nodiscard]] std::vector<std::pair<std::string, const PackageEntry*>> listDirectory(std::string_view path) const;
 
-    // 에셋 전체 (청크 SHA-256 + 내용 SHA-256 확인)
+    // 에셋 전체. 모든 청크의 SHA-256 을 확인한다. 압축 청크가 있는 에셋은 풀어낸 결과의 내용 SHA-256 도 확인한다
+    // (무압축 청크만이면 청크 해시가 이미 모든 바이트를 덮으므로 생략 — verify 는 항상 확인)
     [[nodiscard]] Result<std::vector<u8>> read(const PackageEntry& entry) const;
     [[nodiscard]] Result<std::vector<u8>> read(std::string_view path) const;
     // 부분 읽기 — 필요한 청크만 (청크 SHA-256 확인). 범위가 밖이면 OutOfRange
@@ -144,6 +150,8 @@ public:
 private:
     Result<void> parse();
     [[nodiscard]] Result<void> readChunk(u32 index, std::span<u8> raw) const;
+    [[nodiscard]] Result<std::shared_ptr<const std::vector<u8>>> cachedChunk(u32 index) const;
+    [[nodiscard]] Result<std::vector<u8>> readEntry(const PackageEntry& entry, bool checkContent) const;
 
     RandomAccessFile m_file;
     Options m_options;
@@ -153,6 +161,11 @@ private:
     std::vector<PackageEntry> m_entries; // path 순
     std::unordered_map<std::string_view, usize> m_byPath;
     std::unordered_map<AssetId, usize> m_byId;
+
+    mutable std::mutex m_cacheMutex;
+    mutable std::list<std::pair<u32, std::shared_ptr<const std::vector<u8>>>> m_cacheLru; // 앞 = 최근
+    mutable std::unordered_map<u32, decltype(m_cacheLru)::iterator> m_cacheIndex;
+    mutable u64 m_cacheBytes = 0;
 };
 
 // --- 쓰기 -------------------------------------------------------------------

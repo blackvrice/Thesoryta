@@ -98,6 +98,27 @@ TEST_CASE("package: readRange spans chunk boundaries") {
     CHECK((*pack)->readRange(e, 5001, dst).error().code == ErrorCode::OutOfRange);
 }
 
+TEST_CASE("package: small sequential reads with and without the chunk cache") {
+    TempDir dir;
+    PackageBuilder b;
+    const auto data = pattern(20'000, 21);
+    REQUIRE(b.addBytes("s.bin", data));
+    REQUIRE(b.build({.output = dir / "p.tpack", .chunkBytes = 4096}));
+    for (const u64 cacheBytes : {u64{0}, u64{4096}, u64{1} << 20}) {
+        auto pack = PackageReader::open(dir / "p.tpack", {.chunkCacheBytes = cacheBytes});
+        REQUIRE(pack);
+        const PackageEntry& e = *(*pack)->find("s.bin");
+        std::vector<u8> got;
+        std::vector<u8> dst(333);
+        for (u64 off = 0; off < e.size; off += dst.size()) {
+            auto n = (*pack)->readRange(e, off, dst);
+            REQUIRE(n);
+            got.insert(got.end(), dst.begin(), dst.begin() + static_cast<std::ptrdiff_t>(*n));
+        }
+        CHECK(got == data);
+    }
+}
+
 TEST_CASE("package: identical content and chunks are stored once") {
     TempDir dir;
     PackageBuilder b;

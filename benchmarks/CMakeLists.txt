@@ -1,0 +1,12 @@
+# 벤치마크 — Release 로 빌드해서 돌린다: thesoryta_bench [--quick] [--json out.json]
+if(NOT TARGET ThesorytaManager)
+    message(STATUS "Thesoryta: benchmarks need every module — skipped")
+    return()
+endif()
+add_executable(thesoryta_bench bench_main.cpp)
+target_link_libraries(thesoryta_bench PRIVATE Thesoryta::Asset thesoryta_warnings)
+set_target_properties(thesoryta_bench PROPERTIES FOLDER "Thesoryta/Benchmarks")
+if(THESORYTA_BUILD_TESTS)
+    add_test(NAME BenchmarkSmoke COMMAND thesoryta_bench --quick)
+    set_tests_properties(BenchmarkSmoke PROPERTIES LABELS "bench")
+endif()
