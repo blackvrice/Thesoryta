@@ -24,8 +24,9 @@
 #include <filesystem>
 #include <functional>
 #include <list>
-#include <mutex>
 #include <memory>
+#include <memory_resource>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -33,6 +34,8 @@
 #include <unordered_map>
 #include <variant>
 #include <vector>
+
+#include <axiontela/task/TaskScheduler.hpp>
 
 #include <thesoryta/core/ContentHash.hpp>
 #include <thesoryta/core/Ids.hpp>
@@ -137,6 +140,8 @@ public:
     // (무압축 청크만이면 청크 해시가 이미 모든 바이트를 덮으므로 생략 — verify 는 항상 확인)
     [[nodiscard]] Result<std::vector<u8>> read(const PackageEntry& entry) const;
     [[nodiscard]] Result<std::vector<u8>> read(std::string_view path) const;
+    // 여러 청크로 이루어진 대용량 에셋을 jobs 로 병렬 읽기 · SHA-256 검증 · 압축 해제한다
+    [[nodiscard]] Result<std::vector<u8>> readParallel(const PackageEntry& entry, axiontela::JobSystem* jobs) const;
     // 부분 읽기 — 필요한 청크만 (청크 SHA-256 확인). 범위가 밖이면 OutOfRange
     [[nodiscard]] Result<usize> readRange(const PackageEntry& entry, u64 offset, std::span<u8> dst) const;
     // 메타데이터 (없으면 nullopt)
@@ -165,7 +170,8 @@ private:
     std::unordered_map<AssetId, usize> m_byId;
 
     mutable std::mutex m_cacheMutex;
-    mutable std::list<std::pair<u32, std::shared_ptr<const std::vector<u8>>>> m_cacheLru; // 앞 = 최근
+    mutable std::pmr::unsynchronized_pool_resource m_cachePool;
+    mutable std::pmr::list<std::pair<u32, std::shared_ptr<const std::vector<u8>>>> m_cacheLru{&m_cachePool}; // 앞 = 최근
     mutable std::unordered_map<u32, decltype(m_cacheLru)::iterator> m_cacheIndex;
     mutable u64 m_cacheBytes = 0;
 };
@@ -189,6 +195,12 @@ struct PackageBuildOptions {
     std::shared_ptr<const CompressionRegistry> codecs; // 없으면 기본
     axiontela::JobSystem* jobs = nullptr;
     SecurityLimits limits{};
+    // 병렬 빌드 메모리 예산 (배치당 원시/압축 버퍼 상한 — 기본 64 MiB)
+    u64 memoryBudgetBytes = u64{64} << 20;
+    // 진행률 콜백 (호출 스레드에서 각 에셋 커밋 시 불린다)
+    std::function<void(u64 doneEntries, u64 totalEntries, u64 doneBytes, u64 totalBytes)> onProgress;
+    // 취소 토큰 (취소 시 ErrorCode::Cancelled 반환, 임시 파일 삭제, 기존 출력 파일 보존)
+    axiontela::CancellationToken cancelToken;
 };
 
 struct PackageBuildResult {

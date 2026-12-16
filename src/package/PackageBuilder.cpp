@@ -64,6 +64,8 @@ public:
         if (!m_stream) {
             return makeError(ErrorCode::IoError, "cannot create output file", axiontela::io::displayPath(m_temp));
         }
+        m_ioBuf.resize(1u << 20); // 1 MiB 출력 버퍼
+        m_stream.rdbuf()->pubsetbuf(m_ioBuf.data(), static_cast<std::streamsize>(m_ioBuf.size()));
         return {};
     }
 
@@ -100,6 +102,7 @@ public:
 private:
     fs::path m_target;
     fs::path m_temp;
+    std::vector<char> m_ioBuf;
     std::ofstream m_stream;
     bool m_committed = false;
 };
@@ -339,138 +342,34 @@ Result<PackageBuildResult> PackageBuilder::build(const PackageBuildOptions& opti
     std::set<AssetId> ids;
     u64 dataBytes = 0;
     const u32 cb = options.chunkBytes;
-    // 한 번에 다루는 청크 수 (메모리 = batch × chunkBytes)
-    const usize batch = std::max<usize>(4, (16ull * 1024 * 1024) / cb);
+    const u64 budgetBytes = std::max<u64>(u64{cb} * 4, options.memoryBudgetBytes > 0 ? options.memoryBudgetBytes : (u64{64} << 20));
+    const u64 totalEntries = items.size();
 
-    struct Work {
-        std::vector<u8> raw;
-        ContentHash rawHash;
-        std::vector<u8> compressed; // 비면 raw 그대로 저장
-        bool duplicate = false;
-        Result<void> status;
-    };
-    std::vector<Work> work;
-
-    for (const Item* item : items) {
-        PackageEntry e;
-        e.path = item->path;
+    // 전체 입력 크기 사전 계산 (진행률 보고 및 배치 크기 분할용)
+    std::vector<u64> itemSizes(items.size(), 0);
+    u64 totalRawBytes = 0;
+    for (usize i = 0; i < items.size(); ++i) {
+        const Item* item = items[i];
         if (item->removed) {
-            e.id = item->removedId;
-            e.removed = true;
-            if (options.kind != PackageKind::Patch) {
-                return makeError(ErrorCode::InvalidArgument, "removal markers are only allowed in patch packages", e.path);
-            }
-            if (!ids.insert(e.id).second) {
-                return makeError(ErrorCode::AlreadyExists, "asset id appears twice", e.path);
-            }
-            entries.push_back(std::move(e));
             continue;
         }
-        auto src = std::holds_alternative<std::vector<u8>>(item->source)
-                       ? ChunkSource::forBytes(std::get<std::vector<u8>>(item->source))
-                       : ChunkSource::forFile(std::get<fs::path>(item->source));
-        if (!src) {
-            Error err = src.error();
-            err.context = e.path;
-            return std::unexpected(std::move(err));
-        }
-        e.size = src->size();
-        if (e.size > limits.maxDecompressedBytes) {
-            return makeError(ErrorCode::OutOfRange, "entry is larger than maxDecompressedBytes", e.path);
-        }
-        const bool compressThis = codec != nullptr && item->options.compress;
-        ContentHasher hasher;
-        const u64 chunkCount = (e.size + cb - 1) / cb;
-        for (u64 first = 0; first < chunkCount; first += batch) {
-            const usize n = static_cast<usize>(std::min<u64>(batch, chunkCount - first));
-            work.resize(n);
-            for (usize k = 0; k < n; ++k) {
-                const u64 off = (first + k) * cb;
-                work[k].raw.resize(static_cast<usize>(std::min<u64>(cb, e.size - off)));
-                work[k].compressed.clear();
-                work[k].duplicate = false;
-                work[k].status = {};
-                if (auto ok = src->read(off, work[k].raw); !ok) {
-                    Error err = ok.error();
-                    err.context = e.path;
-                    return std::unexpected(std::move(err));
-                }
-                hasher.update(work[k].raw);
+        if (std::holds_alternative<std::vector<u8>>(item->source)) {
+            itemSizes[i] = std::get<std::vector<u8>>(item->source).size();
+        } else {
+            std::error_code ec;
+            const u64 sz = fs::file_size(std::get<fs::path>(item->source), ec);
+            if (ec) {
+                return makeError(ErrorCode::IoError, "cannot stat source file: " + ec.message(), item->path);
             }
-            axiontela::parallelFor(options.jobs, n, 1, [&](usize b, usize end) {
-                for (usize k = b; k < end; ++k) {
-                    work[k].rawHash = ContentHash::of(work[k].raw);
-                }
-            });
-            // 중복 판정은 차례로 (결정적 색인)
-            std::map<RawKey, usize> inBatch;
-            for (usize k = 0; k < n; ++k) {
-                const RawKey key{work[k].rawHash, static_cast<u32>(work[k].raw.size())};
-                if (chunkByRaw.contains(key) || !inBatch.emplace(key, k).second) {
-                    work[k].duplicate = true;
-                }
-            }
-            if (compressThis) {
-                axiontela::parallelFor(options.jobs, n, 1, [&](usize b, usize end) {
-                    for (usize k = b; k < end; ++k) {
-                        if (work[k].duplicate) {
-                            continue;
-                        }
-                        auto c = codec->compress(work[k].raw, options.level);
-                        if (!c) {
-                            work[k].status = std::unexpected(c.error());
-                            continue;
-                        }
-                        const double limit = static_cast<double>(work[k].raw.size()) * (1.0 - options.minSavingsRatio);
-                        if (!c->empty() && static_cast<double>(c->size()) < limit && c->size() < work[k].raw.size()) {
-                            work[k].compressed = std::move(*c);
-                        }
-                    }
-                });
-            }
-            for (usize k = 0; k < n; ++k) {
-                if (!work[k].status) {
-                    Error err = work[k].status.error();
-                    err.context = e.path;
-                    return std::unexpected(std::move(err));
-                }
-                const RawKey key{work[k].rawHash, static_cast<u32>(work[k].raw.size())};
-                if (auto found = chunkByRaw.find(key); found != chunkByRaw.end()) {
-                    e.chunks.push_back(found->second);
-                    ++result.dedupedChunks;
-                    continue;
-                }
-                PackageChunk c;
-                c.offset = dataBytes;
-                c.rawBytes = static_cast<u32>(work[k].raw.size());
-                const bool packed = !work[k].compressed.empty();
-                const std::vector<u8>& stored = packed ? work[k].compressed : work[k].raw;
-                c.codec = packed ? options.codec : codec_ids::kNone;
-                c.storedBytes = static_cast<u32>(stored.size());
-                c.storedHash = packed ? ContentHash::of(stored) : work[k].rawHash;
-                if (packed) {
-                    ++result.compressedChunks;
-                } else if (compressThis) {
-                    ++result.storedRawChunks;
-                }
-                if (auto ok = out.write(stored); !ok) {
-                    return std::unexpected(ok.error());
-                }
-                if (!checkedAdd(dataBytes, u64{c.storedBytes}, dataBytes) || dataBytes > limits.maxPackageBytes) {
-                    return makeError(ErrorCode::OutOfRange, "package is larger than maxPackageBytes");
-                }
-                const u32 index = static_cast<u32>(chunks.size());
-                chunks.push_back(c);
-                chunkByRaw.emplace(key, index);
-                e.chunks.push_back(index);
-            }
+            itemSizes[i] = sz;
         }
-        e.contentHash = hasher.finish();
-        if (!entryHashes.insert(e.contentHash).second && e.size > 0) {
-            ++result.dedupedEntries;
+        if (itemSizes[i] > limits.maxDecompressedBytes) {
+            return makeError(ErrorCode::OutOfRange, "entry is larger than maxDecompressedBytes", item->path);
         }
-        result.rawBytes += e.size;
+        totalRawBytes += itemSizes[i];
+    }
 
+    auto finishEntryMetadata = [&](const Item* item, PackageEntry& e) -> Result<void> {
         const std::string virtualPath = options.virtualRoot + e.path;
         if (item->options.metadata) {
             AssetMetadata m = *item->options.metadata;
@@ -507,7 +406,347 @@ Result<PackageBuildResult> PackageBuilder::build(const PackageBuildOptions& opti
         if (!ids.insert(e.id).second) {
             return makeError(ErrorCode::AlreadyExists, "asset id " + e.id.toString() + " appears twice", e.path);
         }
-        entries.push_back(std::move(e));
+        return {};
+    };
+
+    struct ChunkPrepared {
+        std::vector<u8> raw;
+        ContentHash rawHash;
+        std::vector<u8> compressed;
+        ContentHash storedHash;
+        bool knownDup = false;
+    };
+    struct AssetPrepared {
+        PackageEntry entry;
+        std::vector<ChunkPrepared> chunks;
+        bool compressThis = false;
+        Result<void> status;
+    };
+
+    u64 doneEntries = 0;
+    u64 doneBytes = 0;
+    const bool useParallelAssets = options.jobs != nullptr && options.jobs->workerCount() > 0;
+
+    usize idx = 0;
+    while (idx < items.size()) {
+        if (options.cancelToken.isCancelled()) {
+            return makeError(ErrorCode::Cancelled, "package build cancelled");
+        }
+        const Item* cur = items[idx];
+
+        // 1) 삭제 표시 (Patch Tombstone)
+        if (cur->removed) {
+            PackageEntry e;
+            e.path = cur->path;
+            e.id = cur->removedId;
+            e.removed = true;
+            if (options.kind != PackageKind::Patch) {
+                return makeError(ErrorCode::InvalidArgument, "removal markers are only allowed in patch packages", e.path);
+            }
+            if (!ids.insert(e.id).second) {
+                return makeError(ErrorCode::AlreadyExists, "asset id appears twice", e.path);
+            }
+            entries.push_back(std::move(e));
+            ++idx;
+            ++doneEntries;
+            if (options.onProgress) {
+                options.onProgress(doneEntries, totalEntries, doneBytes, totalRawBytes);
+            }
+            continue;
+        }
+
+        // 2) 초대용량 단일 에셋(budgetBytes 초과) 또는 워커 0: 청크 스트리밍 처리
+        if (!useParallelAssets || itemSizes[idx] > budgetBytes / 2) {
+            const Item* item = cur;
+            PackageEntry e;
+            e.path = item->path;
+            auto src = std::holds_alternative<std::vector<u8>>(item->source)
+                           ? ChunkSource::forBytes(std::get<std::vector<u8>>(item->source))
+                           : ChunkSource::forFile(std::get<fs::path>(item->source));
+            if (!src) {
+                Error err = src.error();
+                err.context = e.path;
+                return std::unexpected(std::move(err));
+            }
+            e.size = src->size();
+            const bool compressThis = codec != nullptr && item->options.compress;
+            const u64 chunkCount = (e.size + cb - 1) / cb;
+            const usize chunkBatch = std::max<usize>(4, static_cast<usize>(std::min<u64>(budgetBytes, u64{16} << 20) / cb));
+            ContentHasher hasher;
+            struct Work {
+                std::vector<u8> raw;
+                ContentHash rawHash;
+                std::vector<u8> compressed;
+                ContentHash storedHash;
+                bool duplicate = false;
+                Result<void> status;
+            };
+            std::vector<Work> work;
+            for (u64 first = 0; first < chunkCount; first += chunkBatch) {
+                if (options.cancelToken.isCancelled()) {
+                    return makeError(ErrorCode::Cancelled, "package build cancelled");
+                }
+                const usize n = static_cast<usize>(std::min<u64>(chunkBatch, chunkCount - first));
+                work.resize(n);
+                for (usize k = 0; k < n; ++k) {
+                    const u64 off = (first + k) * cb;
+                    work[k].raw.resize(static_cast<usize>(std::min<u64>(cb, e.size - off)));
+                    work[k].compressed.clear();
+                    work[k].duplicate = false;
+                    work[k].status = {};
+                    if (auto ok = src->read(off, work[k].raw); !ok) {
+                        Error err = ok.error();
+                        err.context = e.path;
+                        return std::unexpected(std::move(err));
+                    }
+                    if (chunkCount > 1) {
+                        hasher.update(work[k].raw);
+                    }
+                }
+                axiontela::parallelFor(options.jobs, n, 1, [&](usize b, usize end) {
+                    for (usize k = b; k < end; ++k) {
+                        work[k].rawHash = ContentHash::of(work[k].raw);
+                    }
+                });
+                std::map<RawKey, usize> inBatch;
+                for (usize k = 0; k < n; ++k) {
+                    const RawKey key{work[k].rawHash, static_cast<u32>(work[k].raw.size())};
+                    if (chunkByRaw.contains(key) || !inBatch.emplace(key, k).second) {
+                        work[k].duplicate = true;
+                    }
+                }
+                if (compressThis) {
+                    axiontela::parallelFor(options.jobs, n, 1, [&](usize b, usize end) {
+                        for (usize k = b; k < end; ++k) {
+                            if (work[k].duplicate) {
+                                continue;
+                            }
+                            auto c = codec->compress(work[k].raw, options.level);
+                            if (!c) {
+                                work[k].status = std::unexpected(c.error());
+                                continue;
+                            }
+                            const double limit = static_cast<double>(work[k].raw.size()) * (1.0 - options.minSavingsRatio);
+                            if (!c->empty() && static_cast<double>(c->size()) < limit && c->size() < work[k].raw.size()) {
+                                work[k].storedHash = ContentHash::of(*c);
+                                work[k].compressed = std::move(*c);
+                            }
+                        }
+                    });
+                }
+                for (usize k = 0; k < n; ++k) {
+                    if (!work[k].status) {
+                        Error err = work[k].status.error();
+                        err.context = e.path;
+                        return std::unexpected(std::move(err));
+                    }
+                    const RawKey key{work[k].rawHash, static_cast<u32>(work[k].raw.size())};
+                    if (auto found = chunkByRaw.find(key); found != chunkByRaw.end()) {
+                        e.chunks.push_back(found->second);
+                        ++result.dedupedChunks;
+                        continue;
+                    }
+                    PackageChunk c;
+                    c.offset = dataBytes;
+                    c.rawBytes = static_cast<u32>(work[k].raw.size());
+                    const bool packed = !work[k].compressed.empty();
+                    const std::vector<u8>& stored = packed ? work[k].compressed : work[k].raw;
+                    c.codec = packed ? options.codec : codec_ids::kNone;
+                    c.storedBytes = static_cast<u32>(stored.size());
+                    c.storedHash = packed ? work[k].storedHash : work[k].rawHash;
+                    if (packed) {
+                        ++result.compressedChunks;
+                    } else if (compressThis) {
+                        ++result.storedRawChunks;
+                    }
+                    if (auto ok = out.write(stored); !ok) {
+                        return std::unexpected(ok.error());
+                    }
+                    if (!checkedAdd(dataBytes, u64{c.storedBytes}, dataBytes) || dataBytes > limits.maxPackageBytes) {
+                        return makeError(ErrorCode::OutOfRange, "package is larger than maxPackageBytes");
+                    }
+                    const u32 cidx = static_cast<u32>(chunks.size());
+                    chunks.push_back(c);
+                    chunkByRaw.emplace(key, cidx);
+                    e.chunks.push_back(cidx);
+                }
+            }
+            // 단일 청크 파일은 SHA-256 중복 계산 생략 (rawHash == contentHash)
+            e.contentHash = (chunkCount == 1) ? work[0].rawHash : hasher.finish();
+            if (!entryHashes.insert(e.contentHash).second && e.size > 0) {
+                ++result.dedupedEntries;
+            }
+            result.rawBytes += e.size;
+            if (auto ok = finishEntryMetadata(item, e); !ok) {
+                return std::unexpected(ok.error());
+            }
+            entries.push_back(std::move(e));
+            ++idx;
+            ++doneEntries;
+            doneBytes += itemSizes[idx - 1];
+            if (options.onProgress) {
+                options.onProgress(doneEntries, totalEntries, doneBytes, totalRawBytes);
+            }
+            continue;
+        }
+
+        // 3) 병렬 에셋 배치 파이프라인 (메모리 예산 내에서 여러 에셋을 동시 읽기 · 해시 · 압축 후 정렬 순서대로 커밋)
+        usize batchEnd = idx;
+        u64 batchBytes = 0;
+        constexpr usize kMaxBatchItems = 512;
+        while (batchEnd < items.size() && (batchEnd - idx) < kMaxBatchItems) {
+            if (items[batchEnd]->removed) {
+                break;
+            }
+            const u64 sz = itemSizes[batchEnd];
+            if (batchEnd > idx && (sz > budgetBytes / 2 || batchBytes + sz > budgetBytes)) {
+                break;
+            }
+            batchBytes += sz;
+            ++batchEnd;
+        }
+        const usize batchCount = batchEnd - idx;
+        std::vector<AssetPrepared> prepared(batchCount);
+
+        // 병렬 단계: 각 워커가 독립적으로 파일 읽기 · 전체 해시 · 청크 해시 · 압축 수행 (chunkByRaw 는 읽기 전용)
+        axiontela::parallelFor(options.jobs, batchCount, 1, [&](usize b, usize eIdx) {
+            for (usize k = b; k < eIdx; ++k) {
+                if (options.cancelToken.isCancelled()) {
+                    prepared[k].status = makeError(ErrorCode::Cancelled, "package build cancelled");
+                    return;
+                }
+                const Item* item = items[idx + k];
+                AssetPrepared& ap = prepared[k];
+                ap.entry.path = item->path;
+                ap.compressThis = codec != nullptr && item->options.compress;
+
+                auto src = std::holds_alternative<std::vector<u8>>(item->source)
+                               ? ChunkSource::forBytes(std::get<std::vector<u8>>(item->source))
+                               : ChunkSource::forFile(std::get<fs::path>(item->source));
+                if (!src) {
+                    Error err = src.error();
+                    err.context = ap.entry.path;
+                    ap.status = std::unexpected(std::move(err));
+                    continue;
+                }
+                ap.entry.size = src->size();
+                const u64 chunkCount = (ap.entry.size + cb - 1) / cb;
+                ap.chunks.resize(static_cast<usize>(chunkCount));
+                ContentHasher hasher;
+                bool failed = false;
+                for (u64 ci = 0; ci < chunkCount; ++ci) {
+                    if (options.cancelToken.isCancelled()) {
+                        ap.status = makeError(ErrorCode::Cancelled, "package build cancelled");
+                        failed = true;
+                        break;
+                    }
+                    const u64 off = ci * cb;
+                    ChunkPrepared& cp = ap.chunks[static_cast<usize>(ci)];
+                    cp.raw.resize(static_cast<usize>(std::min<u64>(cb, ap.entry.size - off)));
+                    if (auto ok = src->read(off, cp.raw); !ok) {
+                        Error err = ok.error();
+                        err.context = ap.entry.path;
+                        ap.status = std::unexpected(std::move(err));
+                        failed = true;
+                        break;
+                    }
+                    cp.rawHash = ContentHash::of(cp.raw);
+                    if (chunkCount > 1) {
+                        hasher.update(cp.raw);
+                    }
+                    const RawKey key{cp.rawHash, static_cast<u32>(cp.raw.size())};
+                    if (chunkByRaw.contains(key)) {
+                        cp.knownDup = true;
+                        cp.raw.clear();
+                        cp.raw.shrink_to_fit();
+                        continue;
+                    }
+                    if (ap.compressThis) {
+                        auto c = codec->compress(cp.raw, options.level);
+                        if (!c) {
+                            Error err = c.error();
+                            err.context = ap.entry.path;
+                            ap.status = std::unexpected(std::move(err));
+                            failed = true;
+                            break;
+                        }
+                        const double limit = static_cast<double>(cp.raw.size()) * (1.0 - options.minSavingsRatio);
+                        if (!c->empty() && static_cast<double>(c->size()) < limit && c->size() < cp.raw.size()) {
+                            cp.storedHash = ContentHash::of(*c);
+                            cp.compressed = std::move(*c);
+                            cp.raw.clear();
+                            cp.raw.shrink_to_fit();
+                        }
+                    }
+                }
+                if (!failed) {
+                    ap.entry.contentHash = (chunkCount == 1) ? ap.chunks[0].rawHash : hasher.finish();
+                }
+            }
+        });
+
+        // 순차 커밋 단계: 결정론적 순서(items 순서)로 중복 판정 · 파일 쓰기 · 목차 등록
+        for (usize k = 0; k < batchCount; ++k) {
+            if (options.cancelToken.isCancelled()) {
+                return makeError(ErrorCode::Cancelled, "package build cancelled");
+            }
+            const Item* item = items[idx + k];
+            AssetPrepared& ap = prepared[k];
+            if (!ap.status) {
+                return std::unexpected(ap.status.error());
+            }
+            PackageEntry& e = ap.entry;
+            e.chunks.reserve(ap.chunks.size());
+            for (auto& cp : ap.chunks) {
+                const u32 rawLen = cp.knownDup
+                                       ? static_cast<u32>(std::min<u64>(cb, e.size - u64{e.chunks.size()} * cb))
+                                       : static_cast<u32>(!cp.raw.empty() ? cp.raw.size()
+                                                                          : std::min<u64>(cb, e.size - u64{e.chunks.size()} * cb));
+                const RawKey key{cp.rawHash, rawLen};
+                if (auto found = chunkByRaw.find(key); found != chunkByRaw.end()) {
+                    e.chunks.push_back(found->second);
+                    ++result.dedupedChunks;
+                    continue;
+                }
+                PackageChunk c;
+                c.offset = dataBytes;
+                c.rawBytes = rawLen;
+                const bool packed = !cp.compressed.empty();
+                const std::vector<u8>& stored = packed ? cp.compressed : cp.raw;
+                c.codec = packed ? options.codec : codec_ids::kNone;
+                c.storedBytes = static_cast<u32>(stored.size());
+                c.storedHash = packed ? cp.storedHash : cp.rawHash;
+                if (packed) {
+                    ++result.compressedChunks;
+                } else if (ap.compressThis) {
+                    ++result.storedRawChunks;
+                }
+                if (auto ok = out.write(stored); !ok) {
+                    return std::unexpected(ok.error());
+                }
+                if (!checkedAdd(dataBytes, u64{c.storedBytes}, dataBytes) || dataBytes > limits.maxPackageBytes) {
+                    return makeError(ErrorCode::OutOfRange, "package is larger than maxPackageBytes");
+                }
+                const u32 cidx = static_cast<u32>(chunks.size());
+                chunks.push_back(c);
+                chunkByRaw.emplace(key, cidx);
+                e.chunks.push_back(cidx);
+            }
+            if (!entryHashes.insert(e.contentHash).second && e.size > 0) {
+                ++result.dedupedEntries;
+            }
+            result.rawBytes += e.size;
+            if (auto ok = finishEntryMetadata(item, e); !ok) {
+                return std::unexpected(ok.error());
+            }
+            entries.push_back(std::move(e));
+            ++doneEntries;
+            doneBytes += itemSizes[idx + k];
+            if (options.onProgress) {
+                options.onProgress(doneEntries, totalEntries, doneBytes, totalRawBytes);
+            }
+        }
+        idx = batchEnd;
     }
 
     // 목차

@@ -2,6 +2,7 @@
 
 #include <fstream>
 
+#include <axiontela/io/FileIo.hpp>
 #include <axiontela/task/JobSystem.hpp>
 
 #include <thesoryta/package/Package.hpp>
@@ -410,4 +411,95 @@ TEST_CASE("package: file provider streams through VFS") {
     CHECK(std::equal(mid.begin(), mid.end(), data.begin() + 3000));
     CHECK(*vfs.readAll("pak://tex/a.bin") == data);
     CHECK(!vfs.write("pak://tex/new.bin", std::vector<u8>{1}));
+}
+
+TEST_CASE("package: v0.2 parallel build determinism, progress, cancellation, and readParallel") {
+    TempDir dir;
+    PackageBuilder b;
+    for (int i = 0; i < 16; ++i) {
+        REQUIRE(b.addBytes("assets/file_" + std::to_string(i) + ".bin", pattern(10000 + i * 333, static_cast<u8>(i % 5))));
+    }
+    axiontela::JobSystem jobs4(4);
+    axiontela::JobSystem jobs8(8);
+
+    const auto p0 = dir / "det0.tpack";
+    const auto p4 = dir / "det4.tpack";
+    const auto p8 = dir / "det8.tpack";
+    u64 progressCalls = 0;
+    u64 lastDone = 0;
+    REQUIRE(b.build({.output = p0, .name = "det", .version = "1.0.0", .chunkBytes = 2048}));
+    REQUIRE(b.build({.output = p4,
+                     .name = "det",
+                     .version = "1.0.0",
+                     .chunkBytes = 2048,
+                     .jobs = &jobs4,
+                     .onProgress = [&](u64 done, u64 total, u64, u64) {
+                         ++progressCalls;
+                         CHECK(done >= lastDone);
+                         CHECK(done <= total);
+                         lastDone = done;
+                     }}));
+    REQUIRE(b.build({.output = p8, .name = "det", .version = "1.0.0", .chunkBytes = 2048, .jobs = &jobs8}));
+    CHECK(progressCalls == 16);
+    CHECK(lastDone == 16);
+
+    // 0 · 4 · 8 워커 빌드 결과는 바이트 단위로 완전히 동일해야 한다
+    auto bytes0 = axiontela::io::readFile(p0);
+    auto bytes4 = axiontela::io::readFile(p4);
+    auto bytes8 = axiontela::io::readFile(p8);
+    REQUIRE(bytes0);
+    REQUIRE(bytes4);
+    REQUIRE(bytes8);
+    CHECK(*bytes0 == *bytes4);
+    CHECK(*bytes0 == *bytes8);
+
+    // 빌드 취소 시 기존 패키지 파일이 손상되지 않는다
+    axiontela::CancellationSource cancel;
+    cancel.requestCancel();
+    auto cancelled = b.build({.output = p0, .name = "det", .version = "2.0.0", .chunkBytes = 2048, .jobs = &jobs4, .cancelToken = cancel.token()});
+    REQUIRE(!cancelled);
+    CHECK(cancelled.error().code == ErrorCode::Cancelled);
+    CHECK(*axiontela::io::readFile(p0) == *bytes0);
+
+    // readParallel: 멀티 청크 에셋 병렬 읽기 결과 일치
+    auto reader = PackageReader::open(p4);
+    REQUIRE(reader);
+    const PackageEntry* entry = (*reader)->find("assets/file_15.bin");
+    REQUIRE(entry != nullptr);
+    auto seq = (*reader)->read(*entry);
+    auto par = (*reader)->readParallel(*entry, &jobs4);
+    REQUIRE(seq);
+    REQUIRE(par);
+    CHECK(*seq == *par);
+}
+
+TEST_CASE("package: v0.1.0 compatibility fixture (.tpack & .tmeta)") {
+    const std::filesystem::path fixtureDir = std::filesystem::path(THESORYTA_SOURCE_DIR) / "tests/fixtures/v0.1.0";
+    const auto packPath = fixtureDir / "compat_v0_1_0.tpack";
+    REQUIRE(std::filesystem::exists(packPath));
+    auto reader = PackageReader::open(packPath);
+    REQUIRE(reader);
+    CHECK((*reader)->info().name == "compat-v0.1.0");
+    CHECK((*reader)->info().version == "1.0.0");
+    CHECK((*reader)->info().formatMajor == 1);
+    CHECK((*reader)->info().formatMinor == 0);
+    CHECK((*reader)->verify().ok());
+
+    auto hello = (*reader)->read("hello.txt");
+    REQUIRE(hello);
+    CHECK(std::string(reinterpret_cast<const char*>(hello->data()), hello->size()) == "Hello from Thesoryta v0.1.0\n");
+
+    auto data = (*reader)->read("data.bin");
+    REQUIRE(data);
+    REQUIRE(data->size() == 256);
+    for (usize i = 0; i < 256; ++i) {
+        CHECK((*data)[i] == static_cast<u8>(i));
+    }
+
+    // v0.1.0 .tmeta 사이드카 파싱 호환성
+    auto sidecarText = axiontela::io::readFile(fixtureDir / "hello.txt.tmeta");
+    REQUIRE(sidecarText);
+    auto meta = parseSidecar(*sidecarText);
+    REQUIRE(meta);
+    CHECK(meta->id.valid());
 }

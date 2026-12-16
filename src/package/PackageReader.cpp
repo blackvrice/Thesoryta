@@ -342,6 +342,55 @@ Result<std::vector<u8>> PackageReader::read(const PackageEntry& entry) const {
     return readEntry(entry, compressed);
 }
 
+Result<std::vector<u8>> PackageReader::readParallel(const PackageEntry& entry, axiontela::JobSystem* jobs) const {
+    if (entry.removed) {
+        return makeError(ErrorCode::NotFound, "package: entry is a removal marker", entry.path);
+    }
+    if (jobs == nullptr || jobs->workerCount() == 0 || entry.chunks.size() < 2) {
+        return read(entry);
+    }
+    bool compressed = false;
+    std::vector<u64> offsets(entry.chunks.size());
+    u64 at = 0;
+    for (usize i = 0; i < entry.chunks.size(); ++i) {
+        const u32 idx = entry.chunks[i];
+        offsets[i] = at;
+        at += m_chunks[idx].rawBytes;
+        compressed = compressed || m_chunks[idx].codec != codec_ids::kNone;
+    }
+    std::vector<u8> out(static_cast<usize>(entry.size));
+    std::mutex errMutex;
+    std::optional<Error> firstErr;
+    axiontela::parallelFor(jobs, entry.chunks.size(), 1, [&](usize b, usize e) {
+        for (usize i = b; i < e; ++i) {
+            {
+                std::lock_guard lock(errMutex);
+                if (firstErr) {
+                    return;
+                }
+            }
+            const u32 idx = entry.chunks[i];
+            const u32 n = m_chunks[idx].rawBytes;
+            if (auto ok = readChunk(idx, std::span<u8>(out.data() + offsets[i], n)); !ok) {
+                std::lock_guard lock(errMutex);
+                if (!firstErr) {
+                    Error err = ok.error();
+                    err.context = entry.path;
+                    firstErr = std::move(err);
+                }
+                return;
+            }
+        }
+    });
+    if (firstErr) {
+        return std::unexpected(std::move(*firstErr));
+    }
+    if (compressed && ContentHash::of(out) != entry.contentHash) {
+        return makeError(ErrorCode::ValidationFailed, "package: content hash mismatch", entry.path);
+    }
+    return out;
+}
+
 Result<std::vector<u8>> PackageReader::readEntry(const PackageEntry& entry, bool checkContent) const {
     if (entry.removed) {
         return makeError(ErrorCode::NotFound, "package: entry is a removal marker", entry.path);
