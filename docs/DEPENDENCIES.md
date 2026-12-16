@@ -1,13 +1,13 @@
 # 의존성
 
-## 1. 필수: Axiontela 0.1.0
+## 1. 필수: Axiontela 0.3.0
 
 받는 법: `axiontela.lock.json` (버전 · 플랫폼별 아카이브 · SHA-256) + `cmake/AxiontelaDependency.cmake`.
 
 | 모드 | 동작 |
 |---|---|
 | `PACKAGE` (기본) | 잠금 파일의 바이너리 패키지를 받아 SHA-256 을 확인하고 캐시 (`%LOCALAPPDATA%/axiontela/cache`, `~/.cache/axiontela`) |
-| `SYSTEM` | `find_package(Axiontela 0.1.0 EXACT)` — 이미 설치된 것 |
+| `SYSTEM` | `find_package(Axiontela 0.3.0 EXACT)` — 이미 설치된 것 (공개 릴리스 URL 확정 전 로컬 검증용) |
 | `SOURCE` | 옆 폴더의 Axiontela 소스를 하위 프로젝트로 (Axiontela 개발용 — 패키지를 만들 때는 거절) |
 
 Axiontela 의 개발 브랜치나 내부 헤더에 의존하지 않는다 — 공개 헤더와 릴리스 패키지만.

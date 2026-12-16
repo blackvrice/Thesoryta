@@ -16,6 +16,15 @@ Sandbox 저장소는 이 작업에서 바꾸지 않았다. 아래는 Genesyra �
 
 ## 2. 버전 사이
 
+### 0.1.0 → 0.2.0
+
+- **필수 의존성**: `Axiontela 0.1.0` → **`Axiontela 0.3.0`** (ABI `thesoryta::abi_v0_1` → `thesoryta::abi_v0_2`, 전체 재빌드 필요).
+- **`AssetState::Cancelled` 추가**: `AssetManager::cancel()` / `cancelIfUnused()` 호출 시 슬롯 상태가 `Unloaded` 대신 `AssetState::Cancelled` 로 전환된다. `h.cancelled()` 로 확인할 수 있으며, 재요청(`load()`) 시 자동으로 `Queued` 로 다시 진입한다.
+- **`LoadPriority::Background` 추가**: `Background(0) < Low(1) < Normal(2) < High(3) < Critical(4)` 순으로 우선순위가 확장되었다.
+- **`IFileProvider` 가상 메서드 확장**: 패치 오버레이 삭제 표시 지원을 위해 `hides(relative)` / `hiddenChildren(relativeDir)` 기본 구현이 추가되었다. 커스텀 프로바이더는 재컴파일만 하면 된다.
+- **`.tpack` 1.0 · `.tmeta` v1**: 완전 하위 호환 (기존 파일 변환 불필요).
+- **선택적 Serivexa 어댑터**: `THESORYTA_BUILD_SERIVEXA_ADAPTER=ON` 으로 `Thesoryta::SerivexaAdapter` 를 연결하면 `serivexa_adapter::importMetadataJson()` 으로 Sandbox `.meta` 파일을 자동 마이그레이션할 수 있다.
+
 ### 0.1.0
 
 첫 버전 — 옮길 것 없음. 0.x 동안 공개 API 는 MINOR 에서 바뀔 수 있고 (ABI 네임스페이스 `abi_v0_<minor>` 가 바뀌어 섞인

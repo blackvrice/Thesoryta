@@ -120,6 +120,8 @@ void benchRegistry() {
     report("AssetRegistry::idForPath", static_cast<double>(n) / find / 1e6, "M lookups/s");
     const double q = medianSeconds(3, [&] { (void)reg.query({.type = AssetTypeId::of("texture"), .tags = {"even"}}); });
     report("AssetRegistry::query (type + tag)", q * 1e3, "ms", std::to_string(n) + " assets");
+    const double qp = medianSeconds(5, [&] { (void)reg.findByPrefix("assets://a/100"); });
+    report("AssetRegistry::findByPrefix", qp * 1e6, "us", "indexed prefix lookup");
 }
 
 void benchPackage(const fs::path& work) {
@@ -135,7 +137,17 @@ void benchPackage(const fs::path& work) {
     }
     const double totalMiB = static_cast<double>(total) / (1 << 20);
     const u32 hw = std::max(1u, std::thread::hardware_concurrency());
-    for (const u32 workers : {0u, std::min(hw - 1, 8u)}) {
+    std::vector<u32> workerList;
+    if (g_quick) {
+        workerList = {0u, std::min(hw - 1, 8u)};
+    } else {
+        for (const u32 w : {0u, 1u, 2u, 4u, 8u, 16u}) {
+            if (w == 0 || w <= hw) {
+                workerList.push_back(w);
+            }
+        }
+    }
+    for (const u32 workers : workerList) {
         axiontela::JobSystem jobs(workers);
         const double s = medianSeconds(g_quick ? 1 : 3, [&] {
             PackageBuilder b;
@@ -148,9 +160,6 @@ void benchPackage(const fs::path& work) {
         });
         report("PackageBuilder::build (" + std::to_string(workers) + " workers)", totalMiB / s, "MiB/s",
                std::to_string(files) + " files, " + std::to_string(static_cast<int>(totalMiB)) + " MiB");
-        if (workers == 0 && hw == 1) {
-            break;
-        }
     }
     auto pack = PackageReader::open(work / "bench.tpack");
     if (!pack) {

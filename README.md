@@ -4,8 +4,8 @@
 메모리 · 디스크 캐시, `.tpack` 패키지 (청크 · 중복 제거 · 무결성 검사), 파일 감시, 비동기 에셋 관리자와 Hot Reload 를
 모듈 단위로 제공한다. GPU · 오디오 · ECS · 네트워크 없이 동작한다.
 
-> 상태: **v0.1.0** (첫 개발 버전 — 공개 API 는 0.x 동안 MINOR 마다 바뀔 수 있다. docs/MIGRATION.md)
-> 네임스페이스 `thesoryta`, CMake 대상 `Thesoryta::Asset` (전체) · `Thesoryta::<Module>` (개별). 라이선스 MIT.
+> 상태: **v0.2.0** (Axiontela v0.3.0 기반 — 공개 API 는 0.x 동안 MINOR 마다 바뀔 수 있다. docs/MIGRATION.md)
+> 네임스페이스 `thesoryta`, CMake 대상 `Thesoryta::Asset` (전체) · `Thesoryta::<Module>` (개별) · 선택 `Thesoryta::SerivexaAdapter`. 라이선스 MIT.
 
 ## 모듈
 

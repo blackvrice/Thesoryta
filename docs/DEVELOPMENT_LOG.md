@@ -69,3 +69,25 @@ OS 감시 백엔드, CDC 청크, fsync, NFC 정규화, libFuzzer 대상. Axionte
 ### 다음
 
 v0.2 첫 항목: Linux CI 실행 (TSan 포함) → 코덱 → Serivexa `.meta` 어댑터.
+
+---
+
+## v0.2.0 — 2026-12-16
+
+### 요약
+- **Axiontela v0.3.0** 업그레이드 및 `Memory` · `Collections` · `Task` · `Threading` 연동 완료.
+- **VFS Patch Overlay** (삭제 표시 tombstone 가림 · `hiddenChildren` 목록 필터링 · `SmallVector` 후보 탐색 · `mountRevision`) 구현.
+- **AssetRegistry** 슬롯 기반 다중 색인(`findByType`, `findByTag`, `findByPrefix`, `findDependencies`, `findDependents`, `updateBatch`) 구현 (`findByPrefix` 22.8 µs).
+- **DependencyGraph** 증분 역의존 캐시 무효화 · `affectedAssets()` · `hasCycle()` · `revision()` 구현.
+- **MemoryCache** `std::pmr::unsynchronized_pool_resource` 노드 풀 · `invalidateByPrefix()` · `hitRate()` 구현.
+- **PackageBuilder** 병렬 에셋 배치 파이프라인(0/4/8 워커 바이트 단위 100% 결정론 검증, 취소 토큰, 진행률, 1 MiB 출력 버퍼, 8 워커 3.19× / 16 워커 3.81× 스케일링) 및 `PackageReader::readParallel()` 구현.
+- **Native FileWatcher**: Windows `ReadDirectoryChangesW` 네이티브 백엔드 + 오버플로 안전 재검색 + Polling 폴백 구현 및 검증.
+- **Async AssetManager**: `AssetState::Cancelled`, `LoadPriority::Background`, `cancelIfUnused()`, `loadBatch()`, `progress()`, 큐 상한, 기아 방지, Axiontela `TaskPriority` 연동.
+- **선택적 `Thesoryta::SerivexaAdapter`** (Serivexa v0.2.0 기반 JSON 메타데이터 Import/Export, Sandbox `.meta` 마이그레이션, 결정론적 해시) 구현 및 테스트 통과.
+- **CLI**: `query`, `dependencies` 명령 및 `pack` 옵션 확장.
+- **검증**: Windows x64 MSVC Release (18/18 + SerivexaAdapter 2/2), Debug (16/16), MSVC ASan (16/16) 전체 통과, v0.1.0 `.tpack`/`.tmeta` 호환성 픽스처 통과.
+
+### 조건부 연기 및 사유
+- LZ4/Zstd 코덱: 로컬 환경에 외부 라이브러리 미설치 및 외부 코드 다운로드 승인 정책 준수.
+- GraphicsSDK/Sonoryta 어댑터: 해당 SDK 의 Axiontela v0.3.0 호환 패키지 미확보.
+- Linux/macOS 빌드·테스트·TSan: Windows 단일 환경 제약.

@@ -1,32 +1,15 @@
 # 로드맵
 
-[계획] 표시는 아직 없는 기능이다. 순서는 우선순위이지 약속한 날짜가 아니다.
+세부 버전별 로드맵은 [docs/roadmap/VERSION_ROADMAP.md](roadmap/VERSION_ROADMAP.md) 를 단일 기준으로 관리한다.
 
-## v0.1.0 (이 버전) — 기반
+## 완료
+- **v0.1.0**: Core · VFS · Registry · Dependency · Cache · Package(`.tpack` 1.0) · Watcher(폴링) · Manager · CLI · 테스트/퍼저/패키징.
+- **v0.2.0**: Axiontela v0.3.0 업그레이드 · VFS Patch Overlay · AssetRegistry 다중 색인 · DependencyGraph 증분 캐시 · 병렬 PackageBuilder 파이프라인 · `PackageReader::readParallel` · MemoryCache 풀 할당기 · Async AssetManager 개선(`Cancelled`, `Background`, 기아 방지, 큐 상한, `loadBatch`, `progress`) · Windows `ReadDirectoryChangesW` 네이티브 감시 · 선택적 `Thesoryta::SerivexaAdapter` · CLI `query`/`dependencies` 및 `pack` 확장.
+  - 조건부 연기: LZ4/Zstd 코덱(외부 라이브러리 도입 승인 필요), GraphicsSDK/Sonoryta 어댑터(Axiontela v0.3.0 호환 패키지 필요), Linux/macOS 네이티브 감시(플랫폼 실행 검증 필요).
 
-Core · VFS · Registry · Dependency · Cache · Package · Watcher · Manager, CLI, 예제, 벤치마크, 단위 · 통합 · 보안 · 스트레스 ·
-퍼즈 시험, 바이너리 패키지 스크립트. 세부: CHANGELOG.md.
-
-## v0.2 — 실제 형식과 성능
-
-1. **압축 코덱**: LZ4 · Zstd 를 별도 대상 (`Thesoryta::CodecLz4` · `CodecZstd`) 으로 — 외부 라이브러리는 잠금 파일 · 해시로 고정.
-   형식 id 1 · 2 는 이미 예약되어 있다.
-2. **어댑터**: Serivexa (Sandbox `.meta` JSON 사이드카 · 메타데이터 JSON 내보내기), GraphicsSDK (텍스처 · 셰이더 로더),
-   Sonoryta (오디오 로더). 각각 그 SDK 의 릴리스 패키지에만 의존.
-3. **레지스트리 색인**: 종류 · 태그 · 경로 접두사 색인 (질의를 전체 훑기에서 색인 조회로).
-4. **패키지 빌드 파이프라인**: 여러 에셋을 동시에 (해시 · 압축 · 쓰기 겹치기).
-5. **패치 삭제 표시를 VFS 에 적용**: 위 마운트의 삭제 표시가 아래 마운트의 같은 경로를 가린다.
-6. **감시 OS 백엔드**: `ReadDirectoryChangesW` · inotify · FSEvents (폴링은 대체 경로로 남긴다).
-7. **Linux · macOS · ARM64 측정** 과 CI 매트릭스 실행 기록.
-
-## v0.3 — 배포
-
-1. **패키지 서명**: Ed25519 (검증된 라이브러리 — 직접 구현하지 않음), 공개키 고정, 서명 범위 = 머리 + 목차 해시.
-2. **내용 정의 청크 (CDC)**: 앞쪽 삽입에도 뒤 청크가 유지되어 패치가 작아진다.
-3. **스트리밍 우선순위**: 청크 단위 비동기 읽기 · 미리 읽기.
-4. **가져오기 파이프라인**: importer 단계 (원본 → 가공 데이터) 와 디스크 캐시 연결, 의존 해시로 다시 가져오기 판단.
-
-## 이후
-
-메모리 매핑 읽기 (`IFile::view`), 원격 저장소 (Nexoryta), 에셋 묶음 (번들) 로드 · 진행률, libFuzzer CMake 대상, NFC/NFD
-경로 경고, `maxDependencyDepth` 를 넘는 사슬 진단 개선.
+## 예정
+- **v0.3.0**: Ed25519 패키지 서명 · Content-defined Chunking(CDC) · 증분/델타 패치 · Import Pipeline
+- **v0.4.0**: 청크 스트리밍 · Progressive Loading · Memory-mapped File · Zero-copy `FileView`
+- **v0.5.0**: 원격 에셋 (선택적 Nexoryta 어댑터)
+- **v0.6.0–v0.10.0**: Asset Bundle · 다계층 캐시 · Asset Processing · SIMD 최적화 · C/FFI Interop
+- **v1.0.0**: API/ABI 안정화 및 정식 릴리스

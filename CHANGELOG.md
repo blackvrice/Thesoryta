@@ -2,6 +2,37 @@
 
 형식: [Keep a Changelog](https://keepachangelog.com/), 버전: [SemVer](https://semver.org/) (0.x 동안 MINOR 는 호환을 깰 수 있다).
 
+## [0.2.0] — 2026-12-16
+
+### 변경 · 업그레이드
+
+- **의존성**: 필수 의존성을 **Axiontela v0.3.0** 으로 업그레이드 (`Memory`, `Collections`, `Task`, `Threading` 모듈 연동). ABI 태그 `0.2` (`thesoryta::abi_v0_2`).
+- **AssetManager 상태**: `cancel()` 시 슬롯 상태가 `AssetState::Cancelled` 로 전환 (`docs/MIGRATION.md`).
+
+### 추가
+
+- **Core**: `AssetLimits` 별칭, `MemoryBudget`, `LoadingBudget`.
+- **VFS Patch Overlay**: `IFileProvider::hides()` / `hiddenChildren()`, `VirtualFileSystem` 의 삭제 표시(tombstone) 적용(하위 마운트 가림 및 디렉터리 열거 필터링), `SmallVector` 기반 후보 탐색, `mountRevision()`.
+- **AssetRegistry 색인**: 슬롯 기반 저장소, 경로 접두사 색인(`findByPrefix`, O(log N + K)), 종류/태그/의존/역의존 색인(`findByType`, `findByTag`, `findDependencies`, `findDependents`), 원자적 일괄 수정(`updateBatch`).
+- **DependencyGraph**: 증분 역의존 캐시 무효화, `affectedAssets()`, `hasCycle()`, `revision()`.
+- **Cache**: `MemoryCache` 에 `std::pmr::unsynchronized_pool_resource` 노드 풀 적용, `invalidateByPrefix()`, `CacheStats::hitRate()`.
+- **Package**: 병렬 에셋 배치 빌더(결정론 100% 유지, `CancellationToken` 취소, `onProgress`, `memoryBudgetBytes`, 1 MiB 출력 버퍼), `PackageReader::readParallel()`, `listRemovedInDirectory()`, v0.1.0 `.tpack`/`.tmeta` 실제 바이너리 호환성 회귀 테스트.
+- **Watcher**: Windows `ReadDirectoryChangesW` 네이티브 백엔드(`FileWatcherBackend::Auto/Native/Polling`, `activeBackend()`, 오버플로 안전 재검색, POSIX Polling 폴백).
+- **Manager**: `AssetState::Cancelled`, `LoadPriority::Background`, `cancelIfUnused()`, `loadBatch()`, `progress()`, `maxQueuedRequests` 큐 상한, 우선순위 기아 방지, Axiontela `TaskPriority` 연동.
+- **선택적 어댑터**: `Thesoryta::SerivexaAdapter` (Serivexa v0.2.0 — JSON 메타데이터 Import/Export, Sandbox `.meta` 마이그레이션, 필드 검증, 결정론적 메타데이터 해시).
+- **CLI**: `query`, `dependencies` 명령 및 `pack` 옵션 (`--compression`, `--compression-level`, `--workers`, `--memory-budget`, `--progress`, `--verbose`, `--dry-run`).
+- **문서**: `AGENTS.md`, `docs/SOURCE_MAP.md`, `docs/THREADING.md`, `docs/COMPATIBILITY.md`, `docs/roadmap/VERSION_ROADMAP.md`, `docs/performance/BENCHMARK_RESULTS.md`.
+
+### 수정
+
+- `packaging/consumer/ThesorytaDependency.cmake`: 중복 연결 가드 `TARGET Thesoryta::Base` → `TARGET Thesoryta::Core` 수정.
+
+### 알려진 한계 (조건부 연기)
+
+- LZ4 / Zstd 코덱(`Thesoryta::CodecLz4`, `CodecZstd`): 외부 라이브러리 미설치 및 외부 코드 다운로드 승인 정책에 따라 미포함 (코덱 ID 1/2 예약, 미등록 시 `Unsupported` 반환).
+- GraphicsSDK / Sonoryta 어댑터: Axiontela v0.3.0 호환 릴리스 패키지 확보 후 후속 버전에서 구현.
+- Linux `inotify` / macOS `FSEvents` 및 Linux/macOS 빌드 검증: Windows 단일 환경으로 미실행.
+
 ## [0.1.0] — 2026-12-10
 
 ### 추가
