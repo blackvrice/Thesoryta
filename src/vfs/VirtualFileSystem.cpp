@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 #include <mutex>
+#include <unordered_set>
 
 namespace thesoryta::inline THESORYTA_ABI_NAMESPACE {
 
@@ -51,6 +52,7 @@ Result<MountId> VirtualFileSystem::mount(std::string_view mountPoint, std::share
         }
         return a.order > b.order;
     });
+    m_revision.fetch_add(1, std::memory_order_release);
     return MountId{m_nextId - 1};
 }
 
@@ -61,6 +63,7 @@ Result<void> VirtualFileSystem::unmount(MountId id) {
         return makeError(ErrorCode::NotFound, "unmount: no such mount");
     }
     m_mounts.erase(it);
+    m_revision.fetch_add(1, std::memory_order_release);
     return {};
 }
 
@@ -95,10 +98,12 @@ Result<void> VirtualFileSystem::addAlias(std::string_view aliasScheme, std::stri
     for (auto& a : m_aliases) {
         if (a.first == probe->scheme()) {
             a.second = std::move(*t);
+            m_revision.fetch_add(1, std::memory_order_release);
             return {};
         }
     }
     m_aliases.emplace_back(probe->scheme(), std::move(*t));
+    m_revision.fetch_add(1, std::memory_order_release);
     return {};
 }
 
@@ -109,6 +114,7 @@ Result<void> VirtualFileSystem::removeAlias(std::string_view aliasScheme) {
         return makeError(ErrorCode::NotFound, "no such alias", std::string(aliasScheme));
     }
     m_aliases.erase(it);
+    m_revision.fetch_add(1, std::memory_order_release);
     return {};
 }
 
@@ -133,10 +139,13 @@ Result<VirtualPath> VirtualFileSystem::canonical(std::string_view path) const {
     return makeError(ErrorCode::InvalidArgument, "alias chain is too long (cycle?)", std::string(path));
 }
 
-std::vector<VirtualFileSystem::Candidate> VirtualFileSystem::candidates(const VirtualPath& path) const {
-    std::vector<Candidate> out;
+axiontela::SmallVector<VirtualFileSystem::Candidate, 8> VirtualFileSystem::candidates(const VirtualPath& path) const {
+    axiontela::SmallVector<Candidate, 8> out;
     std::shared_lock lock(m_mutex);
     for (const auto& m : m_mounts) {
+        if (m.point.scheme() != path.scheme()) {
+            continue;
+        }
         if (auto rel = relativeTo(m.point, path)) {
             out.push_back(Candidate{m.provider, std::move(*rel), m.id, m.options.readOnly});
         }
@@ -150,6 +159,10 @@ Result<ResolvedPath> VirtualFileSystem::resolve(std::string_view path) const {
         return std::unexpected(p.error());
     }
     for (auto& c : candidates(*p)) {
+        // 패치 오버레이 삭제 표시: 상위 마운트가 경로를 숨기면 하위 마운트를 탐색하지 않는다
+        if (c.provider->hides(c.relative)) {
+            return makeError(ErrorCode::NotFound, "path hidden by patch tombstone", p->toString());
+        }
         auto st = c.provider->stat(c.relative);
         if (st) {
             return ResolvedPath{*p, c.id, std::move(c.relative), std::move(c.provider)};
@@ -179,6 +192,9 @@ Result<std::unique_ptr<IFile>> VirtualFileSystem::open(std::string_view path) co
         return std::unexpected(p.error());
     }
     for (auto& c : candidates(*p)) {
+        if (c.provider->hides(c.relative)) {
+            return makeError(ErrorCode::NotFound, "file hidden by patch tombstone", p->toString());
+        }
         auto f = c.provider->open(c.relative);
         if (f) {
             return f;
@@ -239,18 +255,30 @@ Result<void> VirtualFileSystem::listInto(const VirtualPath& dir, bool recursive,
         return makeError(ErrorCode::OutOfRange, "directory tree is deeper than the limit", dir.toString());
     }
     std::map<std::string, DirEntry, std::less<>> merged; // 이름 → 우선순위가 가장 높은 마운트의 항목
+    std::unordered_set<std::string> hidden;              // 상위 패치 마운트에서 삭제 표시된 이름
     bool any = false;
     for (auto& c : candidates(dir)) {
+        if (c.provider->hides(c.relative)) {
+            break;
+        }
         auto entries = c.provider->list(c.relative);
         if (!entries) {
-            if (entries.error().code == ErrorCode::NotFound) {
-                continue;
+            if (entries.error().code != ErrorCode::NotFound) {
+                return std::unexpected(entries.error());
             }
-            return std::unexpected(entries.error());
+        } else {
+            any = true;
+            for (auto& e : *entries) {
+                if (!hidden.contains(e.name)) {
+                    merged.try_emplace(e.name, std::move(e));
+                }
+            }
         }
-        any = true;
-        for (auto& e : *entries) {
-            merged.try_emplace(e.name, std::move(e));
+        // 이 마운트에서 삭제 표시된 직계 항목은 하위 마운트에서 보이지 않게 가린다
+        for (auto& name : c.provider->hiddenChildren(c.relative)) {
+            if (!merged.contains(name)) {
+                hidden.insert(std::move(name));
+            }
         }
     }
     // 마운트 지점 자체가 목록 안의 하위 폴더가 될 수 있다 (assets://textures 마운트 → assets:// 목록에 textures)
@@ -265,8 +293,10 @@ Result<void> VirtualFileSystem::listInto(const VirtualPath& dir, bool recursive,
             }
             std::string_view rest = std::string_view(m.point.path()).substr(dir.path().empty() ? 0 : dir.path().size() + 1);
             const std::string_view first = rest.substr(0, rest.find('/'));
-            merged.try_emplace(std::string(first), DirEntry{std::string(first), true, 0});
-            any = true;
+            if (!hidden.contains(std::string(first))) {
+                merged.try_emplace(std::string(first), DirEntry{std::string(first), true, 0});
+                any = true;
+            }
         }
     }
     if (!any) {

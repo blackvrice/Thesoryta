@@ -360,17 +360,30 @@ TEST_CASE("package: patch, removal markers and diff") {
     CHECK(d.unchanged == std::vector<std::string>{"keep.bin"});
     CHECK(d.newChunkBytes == 1024 + 500);
 
-    // VFS: 패치를 위에 마운트하면 삭제 표시는 hides() 로, 나머지는 우선순위로
+    // VFS: 패치를 위에 마운트하면 삭제 표시가 하위 마운트의 파일을 가리고, 목록에서도 빠진다
     VirtualFileSystem vfs;
     auto baseProvider = std::make_shared<PackageFileProvider>(*a);
     auto patchProvider = std::make_shared<PackageFileProvider>(*p);
     REQUIRE(vfs.mount("assets://", baseProvider));
-    REQUIRE(vfs.mount("assets://", patchProvider, {.priority = 10}));
+    auto patchMount = vfs.mount("assets://", patchProvider, {.priority = 10});
+    REQUIRE(patchMount);
     CHECK(*vfs.readAll("assets://change.bin") == changed);
     CHECK(*vfs.readAll("assets://keep.bin") == pattern(2048, 1));
     CHECK(patchProvider->hides("drop.bin"));
+    CHECK(!vfs.exists("assets://drop.bin"));
+    CHECK(vfs.open("assets://drop.bin").error().code == ErrorCode::NotFound);
+    CHECK(vfs.stat("assets://drop.bin").error().code == ErrorCode::NotFound);
     auto listing = vfs.list("assets://");
     REQUIRE(listing);
+    for (const auto& item : *listing) {
+        CHECK(item.path.toString() != "assets://drop.bin");
+    }
+    // 패치 마운트 해제 시 하위 베이스 파일이 다시 보인다
+    const u64 revBefore = vfs.mountRevision();
+    REQUIRE(vfs.unmount(*patchMount));
+    CHECK(vfs.mountRevision() > revBefore);
+    CHECK(vfs.exists("assets://drop.bin"));
+    CHECK(*vfs.readAll("assets://drop.bin") == pattern(100, 3));
 }
 
 TEST_CASE("package: file provider streams through VFS") {

@@ -18,12 +18,15 @@
 // 스레드 안전: 모든 메서드를 여러 스레드에서 동시에 불러도 된다. 마운트 표는 읽기-쓰기 잠금으로 보호되고, 읽기는 저장소를
 // 잡은 (shared_ptr) 뒤 잠금 밖에서 한다 — 읽는 중에 unmount 해도 그 읽기는 끝까지 안전하다.
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <axiontela/collections/SmallVector.hpp>
 
 #include <thesoryta/core/Limits.hpp>
 #include <thesoryta/vfs/FileProvider.hpp>
@@ -95,6 +98,8 @@ public:
     Result<void> remove(std::string_view path);
 
     [[nodiscard]] const SecurityLimits& limits() const noexcept { return m_limits; }
+    // 마운트 추가/해제 · 별칭 변경마다 증가한다 (캐시 일관성 확인용)
+    [[nodiscard]] u64 mountRevision() const noexcept { return m_revision.load(std::memory_order_acquire); }
 
 private:
     struct Mount {
@@ -110,7 +115,7 @@ private:
         MountId id;
         bool readOnly = false;
     };
-    [[nodiscard]] std::vector<Candidate> candidates(const VirtualPath& path) const;
+    [[nodiscard]] axiontela::SmallVector<Candidate, 8> candidates(const VirtualPath& path) const;
     Result<void> listInto(const VirtualPath& dir, bool recursive, u32 depth, std::vector<DirListing>& out) const;
 
     SecurityLimits m_limits;
@@ -118,6 +123,7 @@ private:
     std::vector<Mount> m_mounts; // 정렬 상태 유지 (위 규칙 순서)
     std::vector<std::pair<std::string, VirtualPath>> m_aliases;
     u64 m_nextId = 1;
+    std::atomic<u64> m_revision{0};
 };
 
 } // namespace thesoryta

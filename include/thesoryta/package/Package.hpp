@@ -130,6 +130,8 @@ public:
     // 목록 (path 의 한 단계 아래 — 파일 · 디렉터리)
     [[nodiscard]] bool isDirectory(std::string_view path) const;
     [[nodiscard]] std::vector<std::pair<std::string, const PackageEntry*>> listDirectory(std::string_view path) const;
+    // 패치 패키지의 path 바로 아래에 삭제 표시(removed)된 직계 항목 이름 목록
+    [[nodiscard]] std::vector<std::string> listRemovedInDirectory(std::string_view path) const;
 
     // 에셋 전체. 모든 청크의 SHA-256 을 확인한다. 압축 청크가 있는 에셋은 풀어낸 결과의 내용 SHA-256 도 확인한다
     // (무압축 청크만이면 청크 해시가 이미 모든 바이트를 덮으므로 생략 — verify 는 항상 확인)

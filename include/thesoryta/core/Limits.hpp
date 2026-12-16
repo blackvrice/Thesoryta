@@ -29,6 +29,21 @@ struct SecurityLimits {
     u64 maxMeshVertices = u64{1} << 28;       // 메시 로더가 지켜야 할 상한 (어댑터가 본다)
 };
 
+using AssetLimits = SecurityLimits;
+
+// 에셋 메모리 예산 설정 (캐시/매니저 메모리 예산과 프로세스 전체 메모리를 구분해 관리한다)
+struct MemoryBudget {
+    u64 maxBytes = 0;       // 0 = 무제한
+    u64 softLimitBytes = 0; // 0 = maxBytes 의 85% 를 권장 경고선으로 사용
+};
+
+// 비동기 로딩 큐 및 동시 실행 예산 설정
+struct LoadingBudget {
+    u32 maxConcurrentLoads = 8;
+    u32 maxQueuedRequests = 65536; // 0 = 무제한
+    u64 maxPendingBytes = 0;       // 0 = 무제한
+};
+
 [[nodiscard]] inline const SecurityLimits& defaultLimits() noexcept {
     static const SecurityLimits limits{};
     return limits;

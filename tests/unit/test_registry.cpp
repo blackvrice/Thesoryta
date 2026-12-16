@@ -161,3 +161,55 @@ TEST_CASE("registry: concurrent queries and writes") {
     }
     CHECK(bad == 0);
 }
+
+TEST_CASE("registry: v0.2 indices (type, tag, prefix, dependency, reverse dependency) and updateBatch") {
+    AssetRegistry reg;
+    auto tex = asset("assets://textures/hero/body.png", "texture", {"character", "hd"});
+    auto shd = asset("assets://shaders/pbr.hlsl", "shader", {"pbr"});
+    auto mat = asset("assets://materials/hero.mat", "material", {"character"});
+    mat.dependencies.push_back({tex.id, DependencyKind::Required, {}});
+    mat.dependencies.push_back({shd.id, DependencyKind::Required, {}});
+    auto other = asset("assets://textures_old/bg.png", "texture", {"env"});
+
+    REQUIRE(reg.addBatch({tex, shd, mat, other}));
+
+    CHECK(reg.findByType(AssetTypeId::of("texture")).size() == 2);
+    CHECK(reg.findByTag("character").size() == 2);
+    CHECK(reg.findByTag("pbr") == std::vector<AssetId>{shd.id});
+
+    // 단계 단위 접두사 색인: textures_old 는 assets://textures 접두사에 걸리지 않아야 한다
+    auto pref = reg.findByPrefix("assets://textures");
+    REQUIRE(pref.size() == 1);
+    CHECK(pref[0] == tex.id);
+
+    // 의존성 · 역의존성 색인
+    auto deps = reg.findDependencies(mat.id);
+    REQUIRE(deps.size() == 2);
+    CHECK(reg.findDependents(tex.id) == std::vector<AssetId>{mat.id});
+    CHECK(reg.findDependents(shd.id) == std::vector<AssetId>{mat.id});
+
+    // updateBatch 성공: 경로 교환 + 태그/의존 변경
+    auto tex2 = tex;
+    tex2.virtualPath = "assets://textures_old/bg.png";
+    tex2.tags = {"swapped"};
+    auto other2 = other;
+    other2.virtualPath = "assets://textures/hero/body.png";
+    auto mat2 = mat;
+    mat2.dependencies = {{tex.id, DependencyKind::Required, {}}}; // shd 의존 제거
+    REQUIRE(reg.updateBatch({tex2, other2, mat2}));
+
+    CHECK(reg.idForPath("assets://textures_old/bg.png") == tex.id);
+    CHECK(reg.idForPath("assets://textures/hero/body.png") == other.id);
+    CHECK(reg.findByTag("swapped") == std::vector<AssetId>{tex.id});
+    CHECK(reg.findByTag("hd").empty());
+    CHECK(reg.findDependents(shd.id).empty());
+    CHECK(reg.findDependents(tex.id) == std::vector<AssetId>{mat.id});
+
+    // updateBatch 실패 롤백: 없는 에셋 포함 시 기존 색인 불변
+    auto ghost = asset("assets://ghost.bin", "binary");
+    auto badTex = tex2;
+    badTex.tags = {"must-not-apply"};
+    CHECK(reg.updateBatch({badTex, ghost}).error().code == ErrorCode::NotFound);
+    CHECK(reg.findByTag("must-not-apply").empty());
+    CHECK(reg.findByTag("swapped") == std::vector<AssetId>{tex.id});
+}

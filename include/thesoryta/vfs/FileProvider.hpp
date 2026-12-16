@@ -65,6 +65,17 @@ public:
 
     // 이 상대 경로의 OS 경로 (Local 저장소만 — Hot Reload · 도구가 쓴다). 없으면 nullopt
     [[nodiscard]] virtual std::optional<std::filesystem::path> osPath(std::string_view relative) const;
+
+    // 패치 오버레이 삭제 표시(tombstone): true 이면 이 경로는 하위 마운트에서 숨겨진다
+    [[nodiscard]] virtual bool hides(std::string_view relative) const {
+        (void)relative;
+        return false;
+    }
+    // 패치 오버레이 디렉터리 열거용: relativeDir 바로 아래에 삭제 표시된 항목 이름 목록
+    [[nodiscard]] virtual std::vector<std::string> hiddenChildren(std::string_view relativeDir) const {
+        (void)relativeDir;
+        return {};
+    }
 };
 
 } // namespace thesoryta

@@ -25,8 +25,9 @@ public:
     [[nodiscard]] Result<FileInfo> stat(std::string_view relative) const override;
     [[nodiscard]] Result<std::unique_ptr<IFile>> open(std::string_view relative) const override;
     [[nodiscard]] Result<std::vector<DirEntry>> list(std::string_view relativeDir) const override;
-    // 이 경로가 패치의 삭제 표시인가
-    [[nodiscard]] bool hides(std::string_view relative) const;
+    // 이 경로가 패치의 삭제 표시인가 (VFS 오버레이가 하위 마운트를 가리는 데 쓴다)
+    [[nodiscard]] bool hides(std::string_view relative) const override;
+    [[nodiscard]] std::vector<std::string> hiddenChildren(std::string_view relativeDir) const override;
 
 private:
     std::shared_ptr<const PackageReader> m_reader;

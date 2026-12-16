@@ -281,6 +281,23 @@ std::vector<std::pair<std::string, const PackageEntry*>> PackageReader::listDire
     return out;
 }
 
+std::vector<std::string> PackageReader::listRemovedInDirectory(std::string_view path) const {
+    std::vector<std::string> out;
+    const std::string prefix = path.empty() ? std::string{} : std::string(path) + "/";
+    auto it = std::lower_bound(m_entries.begin(), m_entries.end(), prefix,
+                               [](const PackageEntry& e, const std::string& p) { return e.path < p; });
+    for (; it != m_entries.end() && it->path.starts_with(prefix); ++it) {
+        if (!it->removed) {
+            continue;
+        }
+        const std::string_view rest = std::string_view(it->path).substr(prefix.size());
+        if (rest.find('/') == std::string_view::npos) {
+            out.emplace_back(rest);
+        }
+    }
+    return out;
+}
+
 Result<void> PackageReader::readChunk(u32 index, std::span<u8> raw) const {
     const PackageChunk& c = m_chunks[index];
     if (raw.size() != c.rawBytes) {

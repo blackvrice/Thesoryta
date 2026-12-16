@@ -55,4 +55,8 @@ bool PackageFileProvider::hides(std::string_view relative) const {
     return e != nullptr && e->removed;
 }
 
+std::vector<std::string> PackageFileProvider::hiddenChildren(std::string_view relativeDir) const {
+    return m_reader->listRemovedInDirectory(relativeDir);
+}
+
 } // namespace thesoryta

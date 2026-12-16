@@ -25,6 +25,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include <axiontela/collections/SmallVector.hpp>
+
 #include <thesoryta/registry/Metadata.hpp>
 
 namespace thesoryta::inline THESORYTA_ABI_NAMESPACE {
@@ -70,6 +72,7 @@ public:
     Result<void> remove(AssetId id);
     // 원자적 일괄 — 모두 성공하거나 아무것도 바뀌지 않는다
     Result<void> addBatch(std::vector<AssetMetadata> metas);
+    Result<void> updateBatch(std::vector<AssetMetadata> metas);
     Result<void> removeBatch(std::span<const AssetId> ids);
     void clear();
 
@@ -77,7 +80,12 @@ public:
     [[nodiscard]] std::optional<AssetMetadata> findByPath(std::string_view virtualPath) const;
     [[nodiscard]] std::optional<AssetId> idForPath(std::string_view virtualPath) const;
     [[nodiscard]] std::vector<AssetId> findByName(std::string_view name) const;
+    [[nodiscard]] std::vector<AssetId> findByType(AssetTypeId type) const;
+    [[nodiscard]] std::vector<AssetId> findByTag(std::string_view tag) const;
+    [[nodiscard]] std::vector<AssetId> findByPrefix(std::string_view pathPrefix) const;
     [[nodiscard]] std::vector<AssetId> findByHash(const ContentHash& hash) const;
+    [[nodiscard]] std::vector<AssetId> findDependencies(AssetId id) const;
+    [[nodiscard]] std::vector<AssetId> findDependents(AssetId id) const;
     [[nodiscard]] bool contains(AssetId id) const;
     // 가상 경로 순 (경로가 없으면 id 순으로 뒤에)
     [[nodiscard]] std::vector<AssetMetadata> query(const AssetQuery& q) const;
@@ -104,18 +112,25 @@ private:
     };
     Result<void> prepare(AssetMetadata& meta) const; // 검증 + 정규화 (잠금 밖)
     Result<void> checkAddLocked(const AssetMetadata& meta, const std::unordered_set<std::string>* pendingPaths) const;
-    void indexLocked(const Record& r);
-    void unindexLocked(const Record& r);
+    u32 allocateSlotLocked(Record&& r);
+    void releaseSlotLocked(u32 slot);
+    void indexLocked(u32 slot, const Record& r);
+    void unindexLocked(u32 slot, const Record& r);
     void emit(std::span<const RegistryEvent> events) const;
 
     SecurityLimits m_limits;
     mutable std::shared_mutex m_mutex;
-    std::unordered_map<AssetId, Record> m_records;
-    std::unordered_map<std::string, AssetId> m_byPath;
-    std::unordered_map<std::string, std::vector<AssetId>> m_byName;
-    std::unordered_map<AssetTypeId, std::unordered_set<AssetId>> m_byType;
-    std::unordered_map<std::string, std::unordered_set<AssetId>> m_byTag;
-    std::unordered_map<ContentHash, std::vector<AssetId>> m_byHash;
+    std::vector<std::optional<Record>> m_slots;
+    std::vector<u32> m_freeSlots;
+    std::unordered_map<AssetId, u32> m_byId;
+    std::unordered_map<std::string, u32> m_byPath;
+    std::map<std::string, u32, std::less<>> m_byPathOrdered; // 경로 접두사 색인 (O(log N + K))
+    std::unordered_map<std::string, std::vector<u32>> m_byName;
+    std::unordered_map<AssetTypeId, std::unordered_set<u32>> m_byType;
+    std::unordered_map<std::string, std::unordered_set<u32>> m_byTag;
+    std::unordered_map<ContentHash, std::vector<u32>> m_byHash;
+    std::unordered_map<AssetId, std::vector<AssetId>> m_byDep;    // 의존성 색인
+    std::unordered_map<AssetId, std::vector<AssetId>> m_byRevDep; // 역의존성 색인
     u64 m_revision = 0;
 
     mutable std::mutex m_listenerMutex;
