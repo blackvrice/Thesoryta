@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(Thesoryta VERSION 0.1.0 DESCRIPTION "Cross-platform C++23 asset & resource management SDK" LANGUAGES CXX)
+project(Thesoryta VERSION 0.2.0 DESCRIPTION "Cross-platform C++23 asset & resource management SDK" LANGUAGES CXX)
 
 # Thesoryta — 독립 C++23 에셋 · 리소스 관리 SDK (Axiontela 기반). docs/ARCHITECTURE.md
 # 모듈 그래프: cmake/ThesorytaModuleGraph.cmake (단일 진실원)

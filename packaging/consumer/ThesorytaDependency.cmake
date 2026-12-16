@@ -86,7 +86,7 @@ function(thesoryta_dependency)
         set(ARG_MODE PACKAGE)
     endif()
     string(TOUPPER "${ARG_MODE}" ARG_MODE)
-    if(TARGET Thesoryta::Base)
+    if(TARGET Thesoryta::Core)
         return() # 이미 연결됨
     endif()
 
