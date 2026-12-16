@@ -89,6 +89,11 @@ file(TO_CMAKE_PATH "${archive}" archive_path)
 string(REGEX REPLACE "^Thesoryta-[0-9.]+-" "" plat "${pkgname}")
 file(READ "${ROOT}/axiontela.lock.json" axlock)
 string(JSON axentry GET "${axlock}" sdks Axiontela)
+if(AXIONTELA_ARCHIVE AND EXISTS "${AXIONTELA_ARCHIVE}")
+    file(SHA256 "${AXIONTELA_ARCHIVE}" ax_archive_sha)
+    file(TO_CMAKE_PATH "${AXIONTELA_ARCHIVE}" ax_archive_path)
+    set(axentry "{\"version\": \"${dep_version}\", \"packages\": { \"${plat}\": { \"url\": \"file:///${ax_archive_path}\", \"sha256\": \"${ax_archive_sha}\" } } }")
+endif()
 set(lock "${build}/thesoryta.lock.json")
 file(WRITE "${lock}" "{
   \"format\": 1,

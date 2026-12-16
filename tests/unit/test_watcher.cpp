@@ -212,3 +212,63 @@ TEST_CASE("watcher: invalid arguments") {
     o.interval = 0ms;
     CHECK(FileWatcher::create(dir.path(), o).error().code == ErrorCode::InvalidArgument);
 }
+
+TEST_CASE("watcher: native backend (Windows ReadDirectoryChangesW) and polling fallback") {
+    TempDir dir;
+    // 명시적 Polling 모드
+    {
+        FileWatcherOptions po;
+        po.backend = FileWatcherBackend::Polling;
+        auto pw = FileWatcher::create(dir.path(), po);
+        REQUIRE(pw);
+        CHECK((*pw)->activeBackend() == FileWatcherBackend::Polling);
+    }
+#if defined(_WIN32)
+    // Windows 에서는 Auto / Native 가 ReadDirectoryChangesW 백엔드를 활성화한다
+    std::mutex mu;
+    std::condition_variable cv;
+    bool notified = false;
+    FileWatcherOptions no;
+    no.backend = FileWatcherBackend::Native;
+    no.debounce = 20ms;
+    no.onChanges = [&] {
+        {
+            std::lock_guard lock(mu);
+            notified = true;
+        }
+        cv.notify_all();
+    };
+    auto nw = FileWatcher::create(dir.path(), no);
+    REQUIRE(nw);
+    CHECK((*nw)->activeBackend() == FileWatcherBackend::Native);
+    REQUIRE((*nw)->start());
+
+    auto waitChanges = [&]() -> std::vector<FileChange> {
+        std::unique_lock lock(mu);
+        cv.wait_for(lock, 2s, [&] { return notified; });
+        notified = false;
+        return (*nw)->takeChanges();
+    };
+
+    dir.write("sub/native.txt", "hello");
+    auto c1 = waitChanges();
+    REQUIRE(!c1.empty());
+    CHECK(c1[0].kind == FileChangeKind::Added);
+    CHECK(c1[0].path == "sub/native.txt");
+
+    dir.write("sub/native.txt", "hello-updated");
+    auto c2 = waitChanges();
+    REQUIRE(!c2.empty());
+    CHECK(c2[0].kind == FileChangeKind::Modified);
+    CHECK(c2[0].path == "sub/native.txt");
+
+    std::filesystem::remove(dir / "sub/native.txt");
+    auto c3 = waitChanges();
+    REQUIRE(!c3.empty());
+    CHECK(c3[0].kind == FileChangeKind::Removed);
+    CHECK(c3[0].path == "sub/native.txt");
+
+    (*nw)->stop();
+    CHECK(!(*nw)->running());
+#endif
+}

@@ -51,7 +51,8 @@ struct Args {
 // 값을 받는 옵션
 bool takesValue(std::string_view o) {
     return o == "-o" || o == "--output" || o == "--root" || o == "--name" || o == "--version" || o == "--kind" ||
-           o == "--chunk-kib" || o == "--jobs" || o == "--max-mib";
+           o == "--chunk-kib" || o == "--jobs" || o == "--workers" || o == "--max-mib" || o == "--compression" ||
+           o == "--compression-level" || o == "--memory-budget" || o == "--type" || o == "--tag" || o == "--prefix";
 }
 
 std::optional<Args> parseArgs(int argc, char** argv, int from) {
@@ -64,8 +65,15 @@ std::optional<Args> parseArgs(int argc, char** argv, int from) {
                     std::fprintf(stderr, "error: %s needs a value\n", s.c_str());
                     return std::nullopt;
                 }
-                a.options[s == "--output" ? std::string("-o") : s] = argv[++i];
-            } else if (s == "--json" || s == "--assign-ids") {
+                std::string key = s;
+                if (key == "--output") {
+                    key = "-o";
+                } else if (key == "--workers") {
+                    key = "--jobs";
+                }
+                a.options[std::move(key)] = argv[++i];
+            } else if (s == "--json" || s == "--assign-ids" || s == "--progress" || s == "--verbose" ||
+                       s == "--dry-run" || s == "--cycles") {
                 a.flags.push_back(s);
             } else {
                 std::fprintf(stderr, "error: unknown option %s\n", s.c_str());
@@ -257,6 +265,41 @@ int cmdPack(const Args& a) {
         }
         o.chunkBytes = static_cast<u32>(*n * 1024);
     }
+    if (auto comp = a.option("--compression")) {
+        if (*comp == "none") {
+            o.codec = codec_ids::kNone;
+        } else if (*comp == "lz4") {
+            o.codec = codec_ids::kLz4;
+        } else if (*comp == "zstd") {
+            o.codec = codec_ids::kZstd;
+        } else {
+            return usage();
+        }
+    }
+    if (auto lvl = a.option("--compression-level")) {
+        auto n = parseNumber(*lvl);
+        if (!n || *n > 22) {
+            return usage();
+        }
+        o.level = static_cast<int>(*n);
+    }
+    if (auto mb = a.option("--memory-budget")) {
+        auto n = parseNumber(*mb);
+        if (!n || *n == 0) {
+            return usage();
+        }
+        o.memoryBudgetBytes = *n * 1024 * 1024;
+    }
+    if (a.flag("--progress") && !a.flag("--json")) {
+        o.onProgress = [](u64 done, u64 total, u64 doneBytes, u64 totalBytes) {
+            std::fprintf(stderr, "\rpacking %llu/%llu (%llu/%llu bytes)", static_cast<unsigned long long>(done),
+                         static_cast<unsigned long long>(total), static_cast<unsigned long long>(doneBytes),
+                         static_cast<unsigned long long>(totalBytes));
+            if (done == total) {
+                std::fprintf(stderr, "\n");
+            }
+        };
+    }
     axiontela::JobSystem jobs(jobsFrom(a));
     o.jobs = &jobs;
     PackageBuilder b;
@@ -264,6 +307,14 @@ int cmdPack(const Args& a) {
     auto added = b.addDirectory(osPath(a.positional[0]));
     if (!added) {
         return fail(added.error());
+    }
+    if (a.flag("--dry-run")) {
+        if (a.flag("--json")) {
+            std::printf("{\"dryRun\":true,\"entries\":%zu,\"output\":%s}\n", *added, json(*out).c_str());
+        } else {
+            std::printf("[dry-run] would pack %zu assets into %s\n", *added, out->c_str());
+        }
+        return kOk;
     }
     auto r = b.build(o);
     if (!r) {
@@ -515,6 +566,86 @@ int cmdCache(const Args& a) {
     return usage();
 }
 
+int cmdQuery(const Args& a) {
+    if (a.positional.size() != 1) {
+        return usage();
+    }
+    axiontela::JobSystem jobs(jobsFrom(a));
+    ScanOptions so;
+    if (auto r = a.option("--root")) {
+        so.virtualRoot = *r;
+    }
+    so.jobs = &jobs;
+    auto scanned = scanDirectory(osPath(a.positional[0]), so);
+    if (!scanned) {
+        return fail(scanned.error());
+    }
+    AssetRegistry reg;
+    if (auto ok = reg.addBatch(std::move(scanned->assets)); !ok) {
+        return fail(ok.error());
+    }
+    AssetQuery q;
+    if (auto t = a.option("--type")) {
+        q.type = AssetTypeId::of(*t);
+    }
+    if (auto tag = a.option("--tag")) {
+        q.tags.push_back(*tag);
+    }
+    if (auto pre = a.option("--prefix")) {
+        q.pathPrefix = *pre;
+    }
+    const auto hits = reg.query(q);
+    if (a.flag("--json")) {
+        std::string out = "{\"count\":" + std::to_string(hits.size()) + ",\"assets\":[";
+        for (usize i = 0; i < hits.size(); ++i) {
+            out += (i ? "," : "") + std::string("{\"id\":") + json(hits[i].id.toString()) + ",\"path\":" +
+                   json(hits[i].virtualPath) + ",\"type\":" + json(hits[i].typeName) + "}";
+        }
+        out += "]}\n";
+        std::fputs(out.c_str(), stdout);
+    } else {
+        std::printf("%zu matching assets\n", hits.size());
+        for (const auto& m : hits) {
+            std::printf("  %s  [%s]  %s\n", m.virtualPath.c_str(), m.typeName.c_str(), m.id.toString().c_str());
+        }
+    }
+    return kOk;
+}
+
+int cmdDependencies(const Args& a) {
+    if (a.positional.size() != 1) {
+        return usage();
+    }
+    axiontela::JobSystem jobs(jobsFrom(a));
+    ScanOptions so;
+    if (auto r = a.option("--root")) {
+        so.virtualRoot = *r;
+    }
+    so.jobs = &jobs;
+    auto scanned = scanDirectory(osPath(a.positional[0]), so);
+    if (!scanned) {
+        return fail(scanned.error());
+    }
+    DependencyGraph graph;
+    AssetRegistry reg;
+    if (auto ok = reg.addBatch(scanned->assets); !ok) {
+        return fail(ok.error());
+    }
+    for (const auto& m : scanned->assets) {
+        graph.setDependencies(m.id, m.dependencies);
+    }
+    const auto cycles = graph.findCycles();
+    const auto missing = graph.findMissing([&](AssetId id) { return reg.contains(id); });
+    if (a.flag("--json")) {
+        std::printf("{\"nodes\":%zu,\"edges\":%zu,\"cycles\":%zu,\"missing\":%zu}\n", graph.nodeCount(), graph.edgeCount(),
+                    cycles.size(), missing.size());
+    } else {
+        std::printf("%zu nodes, %zu edges, %zu cycles, %zu missing required dependencies\n", graph.nodeCount(),
+                    graph.edgeCount(), cycles.size(), missing.size());
+    }
+    return (!cycles.empty() || !missing.empty()) ? kFound : kOk;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -557,6 +688,12 @@ int main(int argc, char** argv) {
     }
     if (cmd == "cache") {
         return cmdCache(*args);
+    }
+    if (cmd == "query") {
+        return cmdQuery(*args);
+    }
+    if (cmd == "dependencies") {
+        return cmdDependencies(*args);
     }
     std::fprintf(stderr, "error: unknown command '%s'\n", cmd.c_str());
     return usage();

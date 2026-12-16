@@ -40,6 +40,9 @@ namespace thesoryta::inline THESORYTA_ABI_NAMESPACE {
 enum class FileChangeKind : u8 { Added, Modified, Removed, Renamed, Overflow };
 [[nodiscard]] std::string_view fileChangeKindName(FileChangeKind k) noexcept;
 
+enum class FileWatcherBackend : u8 { Auto = 0, Native = 1, Polling = 2 };
+[[nodiscard]] std::string_view fileWatcherBackendName(FileWatcherBackend b) noexcept;
+
 struct FileChange {
     FileChangeKind kind = FileChangeKind::Modified;
     std::string path;    // 루트 기준 상대 경로 ('/', UTF-8). Overflow 면 빈 문자열
@@ -51,6 +54,7 @@ struct FileWatcherOptions {
     std::chrono::milliseconds interval{250};
     std::chrono::milliseconds debounce{150};
     bool recursive = true;
+    FileWatcherBackend backend = FileWatcherBackend::Auto;
     std::vector<std::string> ignoreNames = {".git", ".svn", ".thesoryta", ".DS_Store", "Thumbs.db"};
     std::vector<std::string> ignoreSuffixes = {".tmp", "~", ".swp", ".part", ".crdownload"};
     usize maxQueuedChanges = 65536;
@@ -87,6 +91,8 @@ public:
     [[nodiscard]] std::string lastError() const;
     // 감시 중인 파일 수 (마지막으로 확정한 상태)
     [[nodiscard]] usize fileCount() const;
+    // 실제 활성화된 백엔드 (Native 또는 Polling)
+    [[nodiscard]] FileWatcherBackend activeBackend() const noexcept { return m_activeBackend; }
 
     FileWatcher(std::filesystem::path root, FileWatcherOptions options);
 
@@ -104,11 +110,17 @@ private:
     using Snapshot = std::map<std::string, FileState, std::less<>>;
 
     Result<Snapshot> scan() const;
+    bool isIgnoredPath(std::string_view relPath, bool isFile) const;
+    std::vector<FileChange> flushDebouncedLocked(Clock::time_point now);
     void enqueue(std::vector<FileChange> changes);
     void loop();
+    void loopNative();
 
     std::filesystem::path m_root;
     FileWatcherOptions m_options;
+    FileWatcherBackend m_activeBackend = FileWatcherBackend::Polling;
+    struct NativeHolder;
+    std::unique_ptr<NativeHolder> m_native;
     Snapshot m_reported; // 마지막으로 보고한 상태
     std::map<std::string, Pending, std::less<>> m_pending;
     mutable std::mutex m_pollMutex; // poll 은 한 번에 하나

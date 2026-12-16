@@ -10,6 +10,7 @@ option(THESORYTA_BUILD_TESTS "Build Thesoryta tests" ${THESORYTA_IS_TOP_LEVEL})
 option(THESORYTA_BUILD_EXAMPLES "Build Thesoryta examples" ${THESORYTA_IS_TOP_LEVEL})
 option(THESORYTA_BUILD_TOOLS "Build the thesoryta CLI" ${THESORYTA_IS_TOP_LEVEL})
 option(THESORYTA_BUILD_BENCHMARKS "Build Thesoryta benchmarks" OFF)
+option(THESORYTA_BUILD_SERIVEXA_ADAPTER "Build optional Thesoryta::SerivexaAdapter (requires Serivexa 0.2.0)" OFF)
 option(THESORYTA_INSTALL "Generate Thesoryta install rules" ON)
 option(THESORYTA_WARNINGS_AS_ERRORS "Treat warnings as errors" OFF)
 option(THESORYTA_ENABLE_SANITIZERS "Build with ASan + UBSan (GCC/Clang) or ASan (MSVC)" OFF)
@@ -90,6 +91,11 @@ foreach(module IN LISTS THESORYTA_ENABLED_MODULES)
 endforeach()
 
 message(STATUS "Thesoryta ${PROJECT_VERSION}: modules = ${THESORYTA_ENABLED_MODULES}, Axiontela ${Axiontela_VERSION} (${THESORYTA_AXIONTELA_MODE})")
+
+# --- 선택적 SDK 어댑터 (기본 OFF — 코어가 외부 SDK 에 의존하지 않는다) ---
+if(THESORYTA_BUILD_SERIVEXA_ADAPTER)
+    add_subdirectory(adapters/serivexa)
+endif()
 
 # --- 테스트 · 예제 · 도구 · 벤치마크 ---------------------------------------
 if(THESORYTA_BUILD_TESTS)

@@ -14,7 +14,7 @@ if(THESORYTA_CONSUMER_MODE STREQUAL "LOCKFILE")
     include("${THESORYTA_DEPENDENCY_SCRIPT}")
     thesoryta_dependency(MODE PACKAGE LOCKFILE "${THESORYTA_CONSUMER_LOCKFILE}" COMPONENTS VFS Package Asset)
 else()
-    find_package(Thesoryta 0.1 CONFIG REQUIRED COMPONENTS VFS Package Asset)
+    find_package(Thesoryta 0.2 CONFIG REQUIRED COMPONENTS VFS Package Asset)
 endif()
 
 # 필요한 모듈만: VFS (Core 와 Axiontela 는 자동으로 따라온다)
