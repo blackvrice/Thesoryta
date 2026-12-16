@@ -63,12 +63,15 @@ public:
     [[nodiscard]] Result<std::vector<AssetId>> transitive(AssetId id, const TraversalOptions& options = {}) const;
     // 전이 역의존 — 이것이 바뀌면 영향을 받는 것 (Soft 포함 여부는 옵션)
     [[nodiscard]] std::vector<AssetId> transitiveDependents(AssetId id, bool includeSoft = false) const;
+    // 변경된 여러 에셋이 영향을 주는 모든 역의존 에셋 (결정적 순서, 중복 제거)
+    [[nodiscard]] std::vector<AssetId> affectedAssets(std::span<const AssetId> changed, bool includeSoft = false) const;
     // roots 와 그 전이 의존의 로딩 순서 (의존이 먼저, 결정적 — 같은 그래프는 같은 순서). 순환이면 ValidationFailed
     // (메시지에 순환 경로)
     [[nodiscard]] Result<std::vector<AssetId>> loadOrder(std::span<const AssetId> roots,
                                                          const TraversalOptions& options = {}) const;
     // 순환 (Tarjan SCC — 크기 2 이상). Soft 제외
     [[nodiscard]] std::vector<std::vector<AssetId>> findCycles(bool includeOptional = true) const;
+    [[nodiscard]] bool hasCycle(bool includeOptional = true) const;
     // Required 의존 중 exists 가 거짓인 것
     [[nodiscard]] std::vector<MissingDependency> findMissing(const std::function<bool(AssetId)>& exists) const;
     // expectedHash 가 있는 간선 중 지금 해시와 다른 것
@@ -77,16 +80,25 @@ public:
 
     [[nodiscard]] usize nodeCount() const;
     [[nodiscard]] usize edgeCount() const;
+    // 그래프 변경마다 증가하는 버전 번호
+    [[nodiscard]] u64 revision() const;
 
 private:
     [[nodiscard]] bool follow(DependencyKind kind, const TraversalOptions& o) const noexcept {
         return kind == DependencyKind::Required || (kind == DependencyKind::Optional && o.includeOptional) ||
                (kind == DependencyKind::Soft && o.includeSoft);
     }
+    void invalidateIncrementalLocked(AssetId changedId);
 
     mutable std::shared_mutex m_mutex;
     std::unordered_map<AssetId, std::vector<AssetDependency>> m_out;
     std::unordered_map<AssetId, std::vector<std::pair<AssetId, DependencyKind>>> m_in;
+    u64 m_revision = 0;
+
+    // 증분 무효화되는 역의존 캐시 (mutable mutex 로 읽기 잠금 중에도 안전하게 갱신)
+    mutable std::mutex m_cacheMutex;
+    mutable std::unordered_map<AssetId, std::vector<AssetId>> m_revCacheNoSoft;
+    mutable std::unordered_map<AssetId, std::vector<AssetId>> m_revCacheWithSoft;
 };
 
 } // namespace thesoryta

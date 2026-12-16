@@ -28,6 +28,8 @@ std::string_view assetStateName(AssetState s) noexcept {
         return "failed";
     case AssetState::Reloading:
         return "reloading";
+    case AssetState::Cancelled:
+        return "cancelled";
     }
     return "unknown";
 }
@@ -60,6 +62,7 @@ struct AssetManager::Request {
     std::optional<AssetMetadata> metadata;
     std::vector<std::pair<AssetId, std::shared_ptr<detail::AssetSlot>>> dependencies;
     bool reload = false;
+    LoadPriority priority = LoadPriority::Normal;
     std::atomic<bool> cancelled{false};
 };
 
@@ -90,6 +93,20 @@ std::string extensionOf(std::string_view path) {
 
 int priorityKey(LoadPriority p) {
     return -static_cast<int>(p);
+}
+
+axiontela::TaskPriority toAxiontelaPriority(LoadPriority p) noexcept {
+    switch (p) {
+    case LoadPriority::Critical:
+    case LoadPriority::High:
+        return axiontela::TaskPriority::High;
+    case LoadPriority::Normal:
+        return axiontela::TaskPriority::Normal;
+    case LoadPriority::Low:
+    case LoadPriority::Background:
+        return axiontela::TaskPriority::Low;
+    }
+    return axiontela::TaskPriority::Normal;
 }
 
 } // namespace
@@ -217,7 +234,7 @@ std::shared_ptr<detail::AssetSlot> AssetManager::ensureSlot(AssetId id, std::typ
     SlotInfo& info = it->second;
     info.lastUse = ++m_clock;
     const AssetState st = info.slot->state.load(std::memory_order_acquire);
-    if (st == AssetState::Unloaded || st == AssetState::Failed) {
+    if (st == AssetState::Unloaded || st == AssetState::Failed || st == AssetState::Cancelled) {
         ++info.generation;
         info.priority = priority;
         info.dependenciesResolved = false;
@@ -268,6 +285,12 @@ std::shared_ptr<detail::HandleRef> AssetManager::request(std::string_view path, 
             id, type, canonical,
             Error{ErrorCode::Unsupported, "no loader produces the requested type for asset type '" + typeName + "'", canonical});
     }
+    const SlotKey key{id, type};
+    if (m_options.maxQueuedRequests != 0 && !m_slots.contains(key) && m_queue.size() >= m_options.maxQueuedRequests) {
+        lock.unlock();
+        return failedHandle(id, type, canonical,
+                            Error{ErrorCode::OutOfRange, "load queue reached maxQueuedRequests limit", canonical});
+    }
     bool created = false;
     auto slot = ensureSlot(id, type, canonical, typeName, loader, priority, created);
     return std::make_shared<detail::HandleRef>(std::move(slot)); // 잠금 안에서 — purge 와 겨루지 않게
@@ -290,7 +313,35 @@ bool AssetManager::cancel(AssetId id) {
         }
         info.dependencies.clear();
         info.dependenciesResolved = false;
-        info.slot->state.store(AssetState::Unloaded, std::memory_order_release);
+        info.slot->state.store(AssetState::Cancelled, std::memory_order_release);
+        m_pendingEvents.push_back({AssetEventKind::Cancelled, id, info.slot->virtualPath, key.type, std::nullopt});
+        any = true;
+    }
+    return any;
+}
+
+bool AssetManager::cancelIfUnused(AssetId id) {
+    std::lock_guard lock(m_mutex);
+    bool any = false;
+    for (auto& [key, info] : m_slots) {
+        if (key.id != id) {
+            continue;
+        }
+        // 다른 강한 핸들이 공유 참조 중이면 취소하지 않는다
+        if (info.slot->strong.load(std::memory_order_acquire) > 1) {
+            continue;
+        }
+        const AssetState st = info.slot->state.load(std::memory_order_acquire);
+        if (st != AssetState::Queued && st != AssetState::Loading) {
+            continue;
+        }
+        ++info.generation;
+        if (auto req = info.active.lock()) {
+            req->cancelled.store(true, std::memory_order_release);
+        }
+        info.dependencies.clear();
+        info.dependenciesResolved = false;
+        info.slot->state.store(AssetState::Cancelled, std::memory_order_release);
         m_pendingEvents.push_back({AssetEventKind::Cancelled, id, info.slot->virtualPath, key.type, std::nullopt});
         any = true;
     }
@@ -374,6 +425,21 @@ std::vector<std::shared_ptr<AssetManager::Request>> AssetManager::startLoads(std
             key = waiting[waitIndex++];
         } else if (!m_queue.empty()) {
             auto top = m_queue.begin();
+            // 기아 방지: High/Critical 이 연속 8회 이상 선택되면 가장 오래 대기한 요청 1건을 우선 실행한다
+            if (m_highPriorityStreak >= 8 && m_queue.size() > 1) {
+                auto oldest = top;
+                for (auto qit = std::next(top); qit != m_queue.end(); ++qit) {
+                    if (qit->first.second < oldest->first.second) {
+                        oldest = qit;
+                    }
+                }
+                top = oldest;
+                m_highPriorityStreak = 0;
+            } else if (top->first.first <= priorityKey(LoadPriority::High)) {
+                ++m_highPriorityStreak;
+            } else {
+                m_highPriorityStreak = 0;
+            }
             key = top->second.first;
             queuedGeneration = top->second.second;
             m_queue.erase(top);
@@ -469,6 +535,7 @@ std::vector<std::shared_ptr<AssetManager::Request>> AssetManager::startLoads(std
         req->typeName = info.typeName;
         req->metadata = std::move(meta);
         req->reload = reload;
+        req->priority = info.priority;
         for (const auto& ref : info.dependencies) {
             req->dependencies.emplace_back(ref->slot->id, ref->slot);
         }
@@ -755,7 +822,7 @@ void AssetManager::update() {
     const bool async = m_options.jobs != nullptr && m_options.jobs->workerCount() > 0;
     for (auto& req : launches) {
         if (async) {
-            m_options.jobs->submit(*m_group, [this, req] { runLoad(req); });
+            m_options.jobs->submit(*m_group, [this, req] { runLoad(req); }, toAxiontelaPriority(req->priority));
         } else {
             runLoad(req);
         }
@@ -841,6 +908,16 @@ void AssetManager::dispatch(std::vector<AssetEvent>& events) {
     events.clear();
 }
 
+LoadingProgress AssetManager::progress() const {
+    const auto s = stats();
+    LoadingProgress p;
+    p.ready = s.ready;
+    p.pending = s.queued + s.loading;
+    p.failed = s.failed;
+    p.total = p.ready + p.pending + p.failed;
+    return p;
+}
+
 AssetManagerStats AssetManager::stats() const {
     std::lock_guard lock(m_mutex);
     AssetManagerStats s = m_counters;
@@ -862,6 +939,7 @@ AssetManagerStats AssetManager::stats() const {
             ++s.failed;
             break;
         case AssetState::Unloaded:
+        case AssetState::Cancelled:
             break;
         }
     }

@@ -142,3 +142,31 @@ TEST_CASE("dependency: removing an asset keeps incoming edges as missing") {
     g.clear();
     CHECK(g.edgeCount() == 0);
 }
+
+TEST_CASE("dependency: incremental cache invalidation, affectedAssets, hasCycle, revision") {
+    DependencyGraph g;
+    const u64 rev0 = g.revision();
+    const AssetDependency d1[] = {R(2)};
+    const AssetDependency d2[] = {R(3)};
+    const AssetDependency d4[] = {R(5)};
+    g.setDependencies(N(1), d1);
+    g.setDependencies(N(2), d2);
+    g.setDependencies(N(4), d4);
+    CHECK(g.revision() == rev0 + 3);
+    CHECK_FALSE(g.hasCycle());
+
+    // 캐시 채우기
+    CHECK(g.transitiveDependents(N(3)) == std::vector<AssetId>{N(1), N(2)});
+    CHECK(g.transitiveDependents(N(5)) == std::vector<AssetId>{N(4)});
+
+    // N(2) 의 의존을 끊으면 N(3) 의 역의존 캐시는 증분 무효화되고 N(5) 는 유지되어야 한다
+    g.setDependencies(N(2), {});
+    CHECK(g.transitiveDependents(N(3)).empty());
+    CHECK(g.transitiveDependents(N(5)) == std::vector<AssetId>{N(4)});
+
+    // affectedAssets: 여러 변경 에셋 합집합
+    g.setDependencies(N(2), d2);
+    const AssetId changed[] = {N(3), N(5)};
+    auto aff = g.affectedAssets(changed);
+    CHECK(aff == std::vector<AssetId>{N(1), N(2), N(4)});
+}

@@ -15,6 +15,7 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <memory_resource>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -41,6 +42,11 @@ struct CacheStats {
     u64 bytes = 0;
     u64 entries = 0;
     u64 pinned = 0;
+
+    [[nodiscard]] double hitRate() const noexcept {
+        const u64 total = hits + misses;
+        return total == 0 ? 0.0 : static_cast<double>(hits) / static_cast<double>(total);
+    }
 };
 
 class MemoryCache {
@@ -66,6 +72,8 @@ public:
     }
     [[nodiscard]] bool contains(std::string_view key) const;
     bool erase(std::string_view key);
+    // 지정한 접두사로 시작하는 항목을 모두 무효화한다 (마운트 변경 · 패치 전환 시 일관성 유지). 지운 항목 수
+    usize invalidateByPrefix(std::string_view prefix);
     void clear();
 
     // 고정 — 쫓겨나지 않는다. 고정 수를 센다 (pin 두 번 = unpin 두 번)
@@ -92,7 +100,7 @@ private:
         u64 uses = 0;
         Clock::time_point inserted;
     };
-    using List = std::list<Entry>;
+    using List = std::pmr::list<Entry>;
     // 잠금 안에서 target 바이트 이하가 될 때까지 쫓아낸다. 쫓아낸 (키, 바이트) 를 evicted 에
     void evictLocked(u64 target, std::vector<std::pair<std::string, u64>>& evicted);
     [[nodiscard]] bool expiredLocked(const Entry& e, Clock::time_point now) const;
@@ -100,7 +108,8 @@ private:
 
     MemoryCacheOptions m_options;
     mutable std::mutex m_mutex;
-    List m_lru; // 앞 = 가장 최근
+    std::pmr::unsynchronized_pool_resource m_nodePool; // m_lru 보다 먼저 선언 (소멸 순서 보장)
+    List m_lru{&m_nodePool};                           // 앞 = 가장 최근
     std::unordered_map<std::string_view, List::iterator> m_index;
     u64 m_bytes = 0;
     CacheStats m_stats;

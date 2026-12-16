@@ -75,6 +75,22 @@ bool MemoryCache::erase(std::string_view key) {
     return true;
 }
 
+usize MemoryCache::invalidateByPrefix(std::string_view prefix) {
+    std::lock_guard lock(m_mutex);
+    usize removed = 0;
+    for (auto it = m_lru.begin(); it != m_lru.end();) {
+        if (it->key.starts_with(prefix)) {
+            m_bytes -= it->bytes;
+            m_index.erase(it->key);
+            it = m_lru.erase(it);
+            ++removed;
+        } else {
+            ++it;
+        }
+    }
+    return removed;
+}
+
 void MemoryCache::clear() {
     std::lock_guard lock(m_mutex);
     m_index.clear();

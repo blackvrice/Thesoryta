@@ -136,3 +136,17 @@ TEST_CASE("cache key: every input changes the key; dependency order does not") {
     CHECK(base().dependency(d1).build() != k);
     CHECK(CacheKeyBuilder("a").field("x", "yz").build() != CacheKeyBuilder("a").field("xy", "z").build());
 }
+
+TEST_CASE("memory cache: invalidateByPrefix and hitRate") {
+    MemoryCache cache({.budgetBytes = 1024});
+    cache.put("pak1:a", std::make_shared<const int>(1), 100);
+    cache.put("pak1:b", std::make_shared<const int>(2), 100);
+    cache.put("pak2:c", std::make_shared<const int>(3), 100);
+    CHECK(cache.get<int>("pak1:a") != nullptr);
+    CHECK(cache.get<int>("missing") == nullptr);
+    CHECK(cache.stats().hitRate() == doctest::Approx(0.5));
+    CHECK(cache.invalidateByPrefix("pak1:") == 2);
+    CHECK_FALSE(cache.contains("pak1:a"));
+    CHECK_FALSE(cache.contains("pak1:b"));
+    CHECK(cache.contains("pak2:c"));
+}

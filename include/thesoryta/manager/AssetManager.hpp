@@ -49,10 +49,10 @@ class VirtualFileSystem;
 class AssetRegistry;
 class FileWatcher;
 
-enum class AssetState : u8 { Unloaded, Queued, Loading, Ready, Failed, Reloading };
+enum class AssetState : u8 { Unloaded, Queued, Loading, Ready, Failed, Reloading, Cancelled };
 [[nodiscard]] std::string_view assetStateName(AssetState s) noexcept;
 
-enum class LoadPriority : u8 { Low = 0, Normal = 1, High = 2, Critical = 3 };
+enum class LoadPriority : u8 { Background = 0, Low = 1, Normal = 2, High = 3, Critical = 4 };
 
 namespace detail {
 
@@ -107,6 +107,7 @@ public:
         return s == AssetState::Ready || s == AssetState::Reloading;
     }
     [[nodiscard]] bool failed() const noexcept { return state() == AssetState::Failed; }
+    [[nodiscard]] bool cancelled() const noexcept { return state() == AssetState::Cancelled; }
     [[nodiscard]] bool pending() const noexcept {
         const AssetState s = state();
         return s == AssetState::Queued || s == AssetState::Loading;
@@ -141,7 +142,11 @@ public:
 
     [[nodiscard]] bool expired() const noexcept {
         auto s = m_slot.lock();
-        return !s || s->state.load(std::memory_order_acquire) == AssetState::Unloaded;
+        if (!s) {
+            return true;
+        }
+        const AssetState st = s->state.load(std::memory_order_acquire);
+        return st == AssetState::Unloaded || st == AssetState::Cancelled;
     }
     // 아직 로드되어 있으면 강한 핸들
     [[nodiscard]] AssetHandle<T> lock() const {
@@ -181,10 +186,22 @@ struct AssetManagerOptions {
     std::shared_ptr<AssetRegistry> registry;    // 선택: id ↔ 경로 · 종류 · 의존
     axiontela::JobSystem* jobs = nullptr;       // 없으면 update() 안에서 차례로 읽는다
     u32 maxConcurrentLoads = 8;                 // limits.maxConcurrentLoads 이하
+    u32 maxQueuedRequests = 65536;              // 대기 큐 상한 (0 = 무제한)
     u64 memoryBudget = 0;                       // 0 = 제한 없음. 넘으면 잡지 않은 에셋을 오래 안 쓴 순서로 내린다
     bool loadDependencies = true;
     bool registerDefaultLoaders = true;         // BinaryLoader · TextLoader
     SecurityLimits limits{};
+};
+
+struct LoadingProgress {
+    usize total = 0;
+    usize ready = 0;
+    usize pending = 0;
+    usize failed = 0;
+
+    [[nodiscard]] f32 ratio() const noexcept {
+        return total == 0 ? 1.0f : static_cast<f32>(ready + failed) / static_cast<f32>(total);
+    }
 };
 
 struct AssetManagerStats {
@@ -234,8 +251,22 @@ public:
         return finishNow(h);
     }
 
+    // 일괄 비동기 요청
+    template <class T>
+    [[nodiscard]] std::vector<AssetHandle<T>> loadBatch(std::span<const std::string_view> virtualPaths,
+                                                        LoadPriority priority = LoadPriority::Normal) {
+        std::vector<AssetHandle<T>> out;
+        out.reserve(virtualPaths.size());
+        for (const std::string_view p : virtualPaths) {
+            out.push_back(load<T>(p, priority));
+        }
+        return out;
+    }
+
     // 대기 중이면 취소 (진행 중이면 결과를 버린다). 취소했으면 true
     bool cancel(AssetId id);
+    // 다른 강한 핸들이 공유 참조 중(strong > 1)이면 취소하지 않는 안전 취소
+    bool cancelIfUnused(AssetId id);
     void pin(AssetId id);
     void unpin(AssetId id);
 
@@ -244,6 +275,7 @@ public:
     // 대기 · 진행 중인 것이 없을 때까지 update (timeout 이 지나면 Timeout)
     Result<void> waitIdle(std::chrono::milliseconds timeout = std::chrono::milliseconds(60'000));
     [[nodiscard]] bool idle() const;
+    [[nodiscard]] LoadingProgress progress() const;
 
     // 다시 읽는다 (Ready 인 슬롯 — 모든 타입). 다시 읽기를 시작한 슬롯 수
     usize reload(AssetId id);
@@ -338,6 +370,7 @@ private:
     u64 m_sequence = 0;
     u64 m_clock = 0;
     u32 m_inflight = 0;
+    u32 m_highPriorityStreak = 0; // 기아 방지 카운터
     u64 m_memoryBytes = 0;
     AssetManagerStats m_counters;
 

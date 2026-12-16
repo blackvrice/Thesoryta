@@ -20,6 +20,28 @@ int strength(DependencyKind k) noexcept {
 }
 } // namespace
 
+void DependencyGraph::invalidateIncrementalLocked(AssetId changedId) {
+    // changedId 및 changedId 가 도달 가능한 하위 의존 노드들의 역의존 캐시만 증분 무효화한다
+    std::unordered_set<AssetId> affected{changedId};
+    std::deque<AssetId> q{changedId};
+    while (!q.empty()) {
+        const AssetId cur = q.front();
+        q.pop_front();
+        if (const auto it = m_out.find(cur); it != m_out.end()) {
+            for (const auto& d : it->second) {
+                if (affected.insert(d.id).second) {
+                    q.push_back(d.id);
+                }
+            }
+        }
+    }
+    std::lock_guard clock(m_cacheMutex);
+    for (const AssetId& n : affected) {
+        m_revCacheNoSoft.erase(n);
+        m_revCacheWithSoft.erase(n);
+    }
+}
+
 void DependencyGraph::setDependencies(AssetId id, std::span<const AssetDependency> deps) {
     std::vector<AssetDependency> merged;
     merged.reserve(deps.size());
@@ -40,6 +62,8 @@ void DependencyGraph::setDependencies(AssetId id, std::span<const AssetDependenc
     std::sort(merged.begin(), merged.end(), [](const AssetDependency& a, const AssetDependency& b) { return a.id < b.id; });
 
     std::unique_lock lock(m_mutex);
+    // 기존 하위 의존 노드의 역의존 캐시 무효화
+    invalidateIncrementalLocked(id);
     if (auto old = m_out.find(id); old != m_out.end()) {
         for (const auto& d : old->second) {
             auto& in = m_in[d.id];
@@ -53,6 +77,9 @@ void DependencyGraph::setDependencies(AssetId id, std::span<const AssetDependenc
         m_in[d.id].emplace_back(id, d.kind);
     }
     m_out[id] = std::move(merged);
+    // 새 하위 의존 노드의 역의존 캐시 무효화
+    invalidateIncrementalLocked(id);
+    ++m_revision;
 }
 
 void DependencyGraph::removeAsset(AssetId id) {
@@ -61,6 +88,7 @@ void DependencyGraph::removeAsset(AssetId id) {
     if (old == m_out.end()) {
         return;
     }
+    invalidateIncrementalLocked(id);
     for (const auto& d : old->second) {
         auto& in = m_in[d.id];
         std::erase_if(in, [&](const auto& p) { return p.first == id; });
@@ -69,12 +97,19 @@ void DependencyGraph::removeAsset(AssetId id) {
         }
     }
     m_out.erase(old);
+    ++m_revision;
 }
 
 void DependencyGraph::clear() {
     std::unique_lock lock(m_mutex);
     m_out.clear();
     m_in.clear();
+    {
+        std::lock_guard clock(m_cacheMutex);
+        m_revCacheNoSoft.clear();
+        m_revCacheWithSoft.clear();
+    }
+    ++m_revision;
 }
 
 bool DependencyGraph::contains(AssetId id) const {
@@ -130,6 +165,13 @@ Result<std::vector<AssetId>> DependencyGraph::transitive(AssetId id, const Trave
 
 std::vector<AssetId> DependencyGraph::transitiveDependents(AssetId id, bool includeSoft) const {
     std::shared_lock lock(m_mutex);
+    {
+        std::lock_guard clock(m_cacheMutex);
+        auto& cache = includeSoft ? m_revCacheWithSoft : m_revCacheNoSoft;
+        if (const auto it = cache.find(id); it != cache.end()) {
+            return it->second;
+        }
+    }
     std::vector<AssetId> out;
     std::unordered_set<AssetId> seen{id};
     std::deque<AssetId> queue{id};
@@ -147,6 +189,23 @@ std::vector<AssetId> DependencyGraph::transitiveDependents(AssetId id, bool incl
             }
         }
     }
+    std::sort(out.begin(), out.end());
+    {
+        std::lock_guard clock(m_cacheMutex);
+        auto& cache = includeSoft ? m_revCacheWithSoft : m_revCacheNoSoft;
+        cache.emplace(id, out);
+    }
+    return out;
+}
+
+std::vector<AssetId> DependencyGraph::affectedAssets(std::span<const AssetId> changed, bool includeSoft) const {
+    std::unordered_set<AssetId> affected;
+    for (const AssetId& id : changed) {
+        for (const AssetId& dep : transitiveDependents(id, includeSoft)) {
+            affected.insert(dep);
+        }
+    }
+    std::vector<AssetId> out(affected.begin(), affected.end());
     std::sort(out.begin(), out.end());
     return out;
 }
@@ -353,6 +412,15 @@ usize DependencyGraph::edgeCount() const {
         n += deps.size();
     }
     return n;
+}
+
+bool DependencyGraph::hasCycle(bool includeOptional) const {
+    return !findCycles(includeOptional).empty();
+}
+
+u64 DependencyGraph::revision() const {
+    std::shared_lock lock(m_mutex);
+    return m_revision;
 }
 
 } // namespace thesoryta

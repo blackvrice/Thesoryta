@@ -230,7 +230,8 @@ TEST_CASE("manager: cancel a queued load") {
     CHECK((*m)->cancel(h.id()));
     CHECK(!(*m)->cancel(h.id()));
     REQUIRE((*m)->waitIdle());
-    CHECK(h.state() == AssetState::Unloaded);
+    CHECK(h.state() == AssetState::Cancelled);
+    CHECK(h.cancelled());
     CHECK(probe.order.empty());
     CHECK(kinds == std::vector<AssetEventKind>{AssetEventKind::Cancelled});
 }
@@ -248,7 +249,7 @@ TEST_CASE("manager: cancel while loading discards the result") {
     CHECK(h.state() == AssetState::Loading);
     CHECK((*m)->cancel(h.id()));
     REQUIRE((*m)->waitIdle());
-    CHECK(h.state() == AssetState::Unloaded);
+    CHECK(h.state() == AssetState::Cancelled);
     CHECK(h.get() == nullptr);
 }
 
@@ -440,4 +441,33 @@ TEST_CASE("manager: concurrent requests from many threads") {
     CHECK(s.slots == 20);
     CHECK(s.loadsCompleted == 20);
     CHECK(s.dedupedRequests == 60);
+}
+
+TEST_CASE("manager: v0.2 batch load, cancelIfUnused, progress, queue limit, and Background priority") {
+    Fixture f;
+    for (int i = 0; i < 4; ++i) {
+        f.put("b" + std::to_string(i), "val-" + std::to_string(i));
+    }
+    auto m = AssetManager::create({.vfs = f.vfs, .maxQueuedRequests = 3});
+    REQUIRE(m);
+    const std::string_view paths[] = {"assets://b0", "assets://b1", "assets://b2"};
+    auto handles = (*m)->loadBatch<TextAsset>(paths, LoadPriority::Background);
+    REQUIRE(handles.size() == 3);
+    // 큐 상한 (3) 초과 시 4번째 요청은 실패 핸들
+    auto overflow = (*m)->load<TextAsset>("assets://b3");
+    CHECK(overflow.failed());
+
+    // 공유 핸들이 2개일 때 cancelIfUnused 는 취소하지 않는다
+    auto sharedCopy = (*m)->load<TextAsset>("assets://b0");
+    CHECK_FALSE((*m)->cancelIfUnused(handles[0].id()));
+    sharedCopy = {};
+    // strong == 1 이면 취소 가능
+    CHECK((*m)->cancelIfUnused(handles[0].id()));
+    CHECK(handles[0].cancelled());
+
+    REQUIRE((*m)->waitIdle());
+    const auto p = (*m)->progress();
+    CHECK(p.ready == 2);
+    CHECK(p.pending == 0);
+    CHECK(p.ratio() == doctest::Approx(1.0f));
 }
