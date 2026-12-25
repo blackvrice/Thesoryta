@@ -10,7 +10,7 @@
 
 include(CMakeFindDependencyMacro)
 if(NOT TARGET Axiontela::Base)
-    find_dependency(Axiontela @THESORYTA_AXIONTELA_VERSION@ EXACT CONFIG COMPONENTS @THESORYTA_AXIONTELA_COMPONENTS_STR@)
+    find_dependency(Axiontela @THESORYTA_AXIONTELA_VERSION@ CONFIG COMPONENTS @THESORYTA_AXIONTELA_COMPONENTS_STR@)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/ThesorytaTargets.cmake")
