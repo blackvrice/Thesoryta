@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+env:
+  AXIONTELA_REF: v0.3.0
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Module dependency check
+        run: cmake -P tools/check_module_deps.cmake
+
+  build:
+    name: ${{ matrix.preset }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, preset: windows-msvc,     package: true }
+          - { os: ubuntu-24.04, preset: linux-gcc,        package: true,  cxx: g++-14 }
+          - { os: ubuntu-24.04, preset: linux-clang,      package: false, cxx: clang++-19, axsource: true }
+          - { os: macos-15,     preset: macos-appleclang, package: true }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: matrix.axsource
+        with:
+          repository: blackvrice/Axiontela
+          ref: ${{ env.AXIONTELA_REF }}
+          path: _axiontela
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Install toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 ninja-build g++-14 clang-19
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: Configure
+        shell: bash
+        run: |
+          extra=""
+          if [ -n "${{ matrix.cxx }}" ]; then extra="-DCMAKE_CXX_COMPILER=${{ matrix.cxx }}"; fi
+          if [ "${{ matrix.axsource }}" = "true" ]; then extra="$extra -DTHESORYTA_AXIONTELA_MODE=SOURCE -DTHESORYTA_AXIONTELA_SOURCE_DIR=${{ github.workspace }}/_axiontela"; fi
+          cmake --preset ${{ matrix.preset }} -DTHESORYTA_GIT_COMMIT=${{ github.sha }} $extra
+      - name: Build Debug
+        run: cmake --build --preset ${{ matrix.preset }}-debug
+      - name: Test Debug
+        run: ctest --preset ${{ matrix.preset }}-debug --output-on-failure
+      - name: Build Release
+        run: cmake --build --preset ${{ matrix.preset }}-release
+      - name: Test Release
+        run: ctest --preset ${{ matrix.preset }}-release --output-on-failure
+      - name: Package
+        if: matrix.package
+        run: cmake -DPRESET=${{ matrix.preset }} -P tools/package.cmake
+      - name: Consumer test
+        if: matrix.package
+        shell: bash
+        run: |
+          pkg=$(ls -d out/packages/Thesoryta-*/ | grep -v symbols | head -1)
+          cmake -DPACKAGE_DIR="$pkg" -P tools/test_consumer.cmake
+      - uses: actions/upload-artifact@v4
+        if: matrix.package
+        with:
+          name: package-${{ matrix.preset }}
+          path: |
+            out/packages/*.zip
+            out/packages/*.tar.gz
+            out/packages/*.sha256
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: blackvrice/Axiontela
+          ref: ${{ env.AXIONTELA_REF }}
+          path: _axiontela
+      - name: Install toolchain
+        run: sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 ninja-build clang-19 libclang-rt-19-dev g++-14
+      - name: Configure
+        run: cmake --preset linux-clang-asan -DCMAKE_CXX_COMPILER=clang++-19 -DTHESORYTA_AXIONTELA_SOURCE_DIR=${{ github.workspace }}/_axiontela
+      - name: Build
+        run: cmake --build --preset linux-clang-asan-debug
+      - name: Test
+        run: ctest --preset linux-clang-asan-debug --output-on-failure
