@@ -146,6 +146,11 @@
       "configuration": "Debug"
     },
     {
+      "name": "linux-clang-release",
+      "configurePreset": "linux-clang",
+      "configuration": "Release"
+    },
+    {
       "name": "linux-clang-asan-debug",
       "configurePreset": "linux-clang-asan",
       "configuration": "Debug"
@@ -219,6 +224,14 @@
       "name": "linux-clang-debug",
       "configurePreset": "linux-clang",
       "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-clang-release",
+      "configurePreset": "linux-clang",
+      "configuration": "Release",
       "output": {
         "outputOnFailure": true
       }
