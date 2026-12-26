@@ -39,12 +39,12 @@ enum class AssetStatus : u8 {
 [[nodiscard]] std::string_view assetStatusName(AssetStatus s) noexcept;
 
 struct AssetQuery {
-    std::optional<AssetTypeId> type;
-    std::vector<std::string> tags;    // 모두 가진 에셋 (AND)
-    std::string nameContains;         // 이름 부분 문자열 (대소문자 구분)
-    std::string pathPrefix;           // 가상 경로 접두사 ("assets://textures") — 단계 단위
-    std::vector<std::pair<std::string, PropertyValue>> properties; // 값이 같은 것 (AND)
-    std::optional<AssetStatus> status;
+    std::optional<AssetTypeId> type{};
+    std::vector<std::string> tags{};    // 모두 가진 에셋 (AND)
+    std::string nameContains{};         // 이름 부분 문자열 (대소문자 구분)
+    std::string pathPrefix{};           // 가상 경로 접두사 ("assets://textures") — 단계 단위
+    std::vector<std::pair<std::string, PropertyValue>> properties{}; // 값이 같은 것 (AND)
+    std::optional<AssetStatus> status{};
     usize limit = 0; // 0 = 제한 없음
 };
 

@@ -115,7 +115,7 @@ class PackageReader {
 public:
     struct Options {
         SecurityLimits limits{};
-        std::shared_ptr<const CompressionRegistry> codecs; // 없으면 기본 (None 만)
+        std::shared_ptr<const CompressionRegistry> codecs{}; // 없으면 기본 (None 만)
         // 부분 읽기 (readRange · VFS 흘려 읽기) 가 확인한 청크를 이만큼 기억한다 — 같은 청크의 작은 읽기를 다시
         // 풀고 해시하지 않는다. 0 = 끔
         u64 chunkCacheBytes = u64{4} << 20;
@@ -183,8 +183,8 @@ struct PackageBuildOptions {
     std::string name = "package";
     std::string version = "0.0.0";
     PackageKind kind = PackageKind::Base;
-    std::optional<PackageId> id; // 없으면 PackageId::fromName(name)
-    std::vector<PackageDependency> dependencies;
+    std::optional<PackageId> id{}; // 없으면 PackageId::fromName(name)
+    std::vector<PackageDependency> dependencies{};
     // 메타데이터가 없는 에셋의 id = AssetId::fromPath(virtualRoot + 경로) — scanDirectory 가 같은 루트에서 주는 id 와 같다
     std::string virtualRoot = "assets://";
     u32 chunkBytes = kDefaultChunkBytes;
@@ -192,15 +192,15 @@ struct PackageBuildOptions {
     int level = 0;
     // 압축해도 이 비율보다 작아지지 않으면 그 청크는 무압축으로 둔다 (이미 압축된 데이터를 다시 압축해 느려지는 일 방지)
     double minSavingsRatio = 0.03;
-    std::shared_ptr<const CompressionRegistry> codecs; // 없으면 기본
+    std::shared_ptr<const CompressionRegistry> codecs{}; // 없으면 기본
     axiontela::JobSystem* jobs = nullptr;
     SecurityLimits limits{};
     // 병렬 빌드 메모리 예산 (배치당 원시/압축 버퍼 상한 — 기본 64 MiB)
     u64 memoryBudgetBytes = u64{64} << 20;
     // 진행률 콜백 (호출 스레드에서 각 에셋 커밋 시 불린다)
-    std::function<void(u64 doneEntries, u64 totalEntries, u64 doneBytes, u64 totalBytes)> onProgress;
+    std::function<void(u64 doneEntries, u64 totalEntries, u64 doneBytes, u64 totalBytes)> onProgress{};
     // 취소 토큰 (취소 시 ErrorCode::Cancelled 반환, 임시 파일 삭제, 기존 출력 파일 보존)
-    axiontela::CancellationToken cancelToken;
+    axiontela::CancellationToken cancelToken{};
 };
 
 struct PackageBuildResult {
@@ -216,7 +216,7 @@ struct PackageBuildResult {
 };
 
 struct PackageAddOptions {
-    std::optional<AssetMetadata> metadata; // 없으면 id = AssetId::fromPath(virtualRoot + path), 메타데이터는 저장하지 않는다
+    std::optional<AssetMetadata> metadata{}; // 없으면 id = AssetId::fromPath(virtualRoot + path), 메타데이터는 저장하지 않는다
     bool compress = true;                  // false = 이 에셋은 압축하지 않는다 (이미 압축된 형식)
 };
 

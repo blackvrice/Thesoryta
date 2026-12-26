@@ -60,7 +60,7 @@ struct FileWatcherOptions {
     usize maxQueuedChanges = 65536;
     usize maxFiles = 1'000'000; // 넘으면 훑기 오류 (거대한 폴더를 실수로 감시하는 것 방지)
     // 백그라운드 훑기가 변경을 큐에 넣은 뒤 부른다 (감시 스레드에서 — 짧게: 깨우기 신호만)
-    std::function<void()> onChanges;
+    std::function<void()> onChanges{};
 };
 
 class FileWatcher {

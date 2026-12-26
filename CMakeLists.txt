@@ -45,7 +45,7 @@ axiontela_dependency(
 file(READ "${PROJECT_SOURCE_DIR}/axiontela.lock.json" _thesoryta_lock)
 string(JSON THESORYTA_AXIONTELA_VERSION GET "${_thesoryta_lock}" sdks Axiontela version)
 if(THESORYTA_AXIONTELA_MODE STREQUAL "SOURCE")
-    file(STRINGS "${THESORYTA_AXIONTELA_SOURCE_DIR}/CMakeLists.txt" _ax_project REGEX "^project\(Axiontela VERSION")
+    file(STRINGS "${THESORYTA_AXIONTELA_SOURCE_DIR}/CMakeLists.txt" _ax_project REGEX "^project\\(Axiontela VERSION")
     string(REGEX MATCH "VERSION ([0-9.]+)" _ax_match "${_ax_project}")
     set(Axiontela_VERSION "${CMAKE_MATCH_1}")
 else()

@@ -51,5 +51,9 @@ set(THESORYTA_MODULE_AXIONTELA_DEPS_Manager Base Task Diagnostics Threading Coll
 # 서로 include 할 수 없는 모듈 묶음 (tools/check_module_deps.cmake 가 검사) — 지금은 없다
 set(THESORYTA_FORMAT_MODULES "")
 
+# 모듈이 아닌 공개 헤더 디렉터리: 선택적 헤더 전용 어댑터 (다른 SDK 를 include 한다). 모듈은 이것을 include 할 수 없다
+# (tools/check_module_deps.cmake 가 "unknown module" 로 잡는다)
+set(THESORYTA_ADAPTER_HEADER_DIRS adapters)
+
 # 이 SDK 가 쓰는 Axiontela 모듈 전체 (find_package COMPONENTS)
 set(THESORYTA_AXIONTELA_COMPONENTS Base Utility IO Text Serialization Task Diagnostics Threading Memory Collections)

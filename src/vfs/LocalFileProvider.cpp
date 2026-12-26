@@ -52,8 +52,13 @@ bool caseOnlyDifference(std::string_view a, std::string_view b) noexcept {
 }
 
 i64 toUnixNs(fs::file_time_type t) {
+#if defined(_LIBCPP_VERSION)
+    // libc++ 에는 clock_cast 가 없다. libc++ 의 file_clock 은 Unix epoch 기준이라 경과 시간을 그대로 쓴다
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+#else
     const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(t);
     return std::chrono::duration_cast<std::chrono::nanoseconds>(sys.time_since_epoch()).count();
+#endif
 }
 
 class LocalFile final : public IFile {

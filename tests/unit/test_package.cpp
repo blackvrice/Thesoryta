@@ -87,7 +87,7 @@ TEST_CASE("package: readRange spans chunk boundaries") {
     auto pack = PackageReader::open(dir / "p.tpack");
     REQUIRE(pack);
     const PackageEntry& e = *(*pack)->find("x.bin");
-    for (const auto [off, len] : {std::pair<u64, usize>{0, 1024}, {1000, 100}, {1023, 2050}, {4990, 100}, {5000, 10}}) {
+    for (const auto& [off, len] : {std::pair<u64, usize>{0, 1024}, {1000, 100}, {1023, 2050}, {4990, 100}, {5000, 10}}) {
         std::vector<u8> dst(len);
         auto n = (*pack)->readRange(e, off, dst);
         REQUIRE(n);
@@ -272,7 +272,7 @@ TEST_CASE("package: failed build keeps the previous file") {
     CHECK(fileBytes(dir / "p.tpack") == before);
     usize leftovers = 0;
     for (const auto& e : std::filesystem::directory_iterator(dir.path())) {
-        leftovers += e.path().filename().string().find(".tmp-") != std::string::npos ? 1 : 0;
+        leftovers += e.path().filename().string().find(".tmp-") != std::string::npos ? 1u : 0u;
     }
     CHECK(leftovers == 0);
 }
@@ -417,7 +417,7 @@ TEST_CASE("package: v0.2 parallel build determinism, progress, cancellation, and
     TempDir dir;
     PackageBuilder b;
     for (int i = 0; i < 16; ++i) {
-        REQUIRE(b.addBytes("assets/file_" + std::to_string(i) + ".bin", pattern(10000 + i * 333, static_cast<u8>(i % 5))));
+        REQUIRE(b.addBytes("assets/file_" + std::to_string(i) + ".bin", pattern(static_cast<usize>(10000 + i * 333), static_cast<u8>(i % 5))));
     }
     axiontela::JobSystem jobs4(4);
     axiontela::JobSystem jobs8(8);

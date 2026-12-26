@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
+
 #include <thesoryta/registry/FormatDetection.hpp>
 #include <thesoryta/registry/Metadata.hpp>
 
@@ -58,8 +60,8 @@ TEST_CASE("metadata: decoder rejects truncation, trailing bytes and bad counts")
     for (usize cut = 0; cut < bytes.size(); cut += 7) {
         CHECK_FALSE(decodeMetadata(std::span<const u8>(bytes.data(), cut)));
     }
-    auto extra = bytes;
-    extra.push_back(0);
+    std::vector<u8> extra(bytes.size() + 1); // 끝에 0 한 바이트 (복사 뒤 push_back 은 GCC 14 -Warray-bounds 오탐)
+    std::copy(bytes.begin(), bytes.end(), extra.begin());
     CHECK_FALSE(decodeMetadata(extra));
     auto badVersion = bytes;
     badVersion[0] = 99;

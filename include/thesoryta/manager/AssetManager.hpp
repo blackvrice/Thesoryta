@@ -183,7 +183,7 @@ struct AssetEvent {
 
 struct AssetManagerOptions {
     std::shared_ptr<VirtualFileSystem> vfs;     // 필수
-    std::shared_ptr<AssetRegistry> registry;    // 선택: id ↔ 경로 · 종류 · 의존
+    std::shared_ptr<AssetRegistry> registry{};    // 선택: id ↔ 경로 · 종류 · 의존
     axiontela::JobSystem* jobs = nullptr;       // 없으면 update() 안에서 차례로 읽는다
     u32 maxConcurrentLoads = 8;                 // limits.maxConcurrentLoads 이하
     u32 maxQueuedRequests = 65536;              // 대기 큐 상한 (0 = 무제한)

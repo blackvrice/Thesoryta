@@ -1,6 +1,7 @@
 #include <thesoryta/watcher/FileWatcher.hpp>
 
 #include <algorithm>
+#include <utility>
 
 #include <axiontela/io/FileIo.hpp>
 
@@ -211,7 +212,7 @@ std::vector<FileChange> FileWatcher::flushDebouncedLocked(Clock::time_point now)
         usize reverse = 0;
         if (matches == 1) {
             for (const auto& [p2, s2] : removed) {
-                reverse += s2 == oldState ? 1 : 0;
+                reverse += s2 == oldState ? 1u : 0u;
             }
         }
         if (matches == 1 && reverse == 1) {

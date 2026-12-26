@@ -4,7 +4,7 @@
 #   2. #include <axiontela/<x>/...> 가 THESORYTA_MODULE_AXIONTELA_DEPS_<m> 에 있는가
 #   3. 포맷 모듈이 다른 포맷 모듈을 include 하지 않는가
 #   4. 공개 헤더가 운영체제 헤더 (windows.h 등) · Sandbox 경로 · 서드파티 (nlohmann 등) 를 include 하지 않는가
-#   5. 그래프에 없는 모듈 디렉터리가 없는가
+#   5. 그래프에 없는 모듈 디렉터리가 없는가 (선택적 어댑터 헤더 THESORYTA_ADAPTER_HEADER_DIRS 는 예외)
 #   cmake -DTHESORYTA_ROOT=<저장소> -P tools/check_module_deps.cmake      위반이 있으면 FATAL_ERROR (종료 코드 1)
 
 cmake_minimum_required(VERSION 3.28)
@@ -79,7 +79,7 @@ file(GLOB public_dirs LIST_DIRECTORIES true "${THESORYTA_ROOT}/include/thesoryta
 foreach(path IN LISTS public_dirs)
     if(IS_DIRECTORY "${path}")
         get_filename_component(name "${path}" NAME)
-        if(NOT name IN_LIST known_dirs)
+        if(NOT name IN_LIST known_dirs AND NOT name IN_LIST THESORYTA_ADAPTER_HEADER_DIRS)
             list(APPEND violations "include/thesoryta/${name}: directory is not a module in cmake/ThesorytaModuleGraph.cmake")
         endif()
     endif()

@@ -43,7 +43,7 @@ struct MountId {
 struct MountOptions {
     i32 priority = 0;
     bool readOnly = false; // 저장소가 쓰기 가능해도 이 마운트로는 쓰지 않는다
-    std::string name;      // 진단용 이름 ("base package" · "hd mod")
+    std::string name{};      // 진단용 이름 ("base package" · "hd mod")
 };
 
 struct MountInfo {

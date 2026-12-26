@@ -98,7 +98,7 @@ struct ImageMetadata {
     u32 channels = 0;
     std::string pixelFormat; // "rgba8" · "rgb16f" …
     std::string colorSpace;  // "srgb" · "linear"
-    std::string alphaMode;   // "straight" · "premultiplied" · "none"
+    std::string alphaMode{};   // "straight" · "premultiplied" · "none"
     u32 mipCount = 0;
     static ImageMetadata readFrom(const PropertyMap& p);
     void writeTo(PropertyMap& p) const;

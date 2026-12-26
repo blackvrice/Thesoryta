@@ -52,8 +52,8 @@ struct ScanOptions {
     std::string virtualRoot = "assets://"; // 루트 폴더가 이 가상 경로가 된다
     bool computeHashes = true;
     std::vector<std::string> ignoreNames = {".git", ".svn", ".thesoryta", ".DS_Store", "Thumbs.db"};
-    std::vector<std::string> extraSidecarSuffixes; // 원본이 아닌 사이드카로 볼 확장자 (".meta" — 외부 형식)
-    SidecarReader externalSidecar;                 // tmeta 가 없을 때 읽는다
+    std::vector<std::string> extraSidecarSuffixes{}; // 원본이 아닌 사이드카로 볼 확장자 (".meta" — 외부 형식)
+    SidecarReader externalSidecar{};                 // tmeta 가 없을 때 읽는다
     // 크기 · 수정 시각이 같으면 이전 색인의 해시를 다시 쓴다 (빠른 증분 훑기). 기본 끔 — 켜면 같은 크기 · 같은 시각의
     // 수정은 놓친다 (시각만으로 유효성을 판단하는 것이므로 캐시 · 빌드에서는 쓰지 않는다)
     const std::vector<AssetMetadata>* previous = nullptr;
