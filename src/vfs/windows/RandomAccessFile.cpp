@@ -10,6 +10,7 @@
 
 #include <axiontela/io/FileIo.hpp>
 
+#include <algorithm>
 #include <limits>
 #include <string>
 

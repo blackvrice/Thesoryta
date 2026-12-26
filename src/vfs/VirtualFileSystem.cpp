@@ -1,6 +1,7 @@
 #include <thesoryta/vfs/VirtualFileSystem.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <unordered_set>

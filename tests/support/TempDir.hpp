@@ -2,6 +2,7 @@
 // 시험용 임시 폴더 — 소멸 때 지운다. 이름은 고유 (프로세스 id 대신 무작위 128 비트).
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <string>
 #include <string_view>
 

@@ -1,4 +1,6 @@
 #pragma once
+
+#include <algorithm>
 // 시험 전용 코덱 — 바이트 런 길이 부호화 (run, byte) 쌍. 실제 배포용이 아니다: 압축 경로 (코덱 레지스트리 ·
 // 청크별 압축 · 이득 없으면 무압축 · 깨진 압축 데이터 거절) 를 외부 라이브러리 없이 시험하려고 둔다.
 #include <thesoryta/package/Compression.hpp>

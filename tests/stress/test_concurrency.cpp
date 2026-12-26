@@ -1,6 +1,7 @@
 // 동시성 스트레스 — 같은 객체를 여러 스레드가 동시에 쓴다 (TSan 프리셋에서 경합 검출)
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <thread>
 

@@ -1,5 +1,7 @@
 #include <thesoryta/core/Ids.hpp>
 
+#include <span>
+
 #include <axiontela/utility/Sha256.hpp>
 #include <axiontela/utility/Uuid.hpp>
 

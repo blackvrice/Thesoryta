@@ -1,8 +1,10 @@
 #pragma once
 // 시험 전용: .tpack 바이트를 직접 만든다 (빌더가 절대 만들지 않는 악의적 · 깨진 패키지를 만들기 위해).
 // 목차 SHA-256 은 맞춰 준다 — 체크섬이 아니라 구조 검증이 거절하는지를 본다.
+#include <algorithm>
 #include <array>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>

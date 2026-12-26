@@ -15,6 +15,7 @@
 // 스레드 안전: 모든 메서드를 동시에 불러도 된다 (읽기-쓰기 잠금).
 
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <shared_mutex>
 #include <span>

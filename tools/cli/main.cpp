@@ -13,6 +13,7 @@
 // 종료 코드: 0 = 성공 · 문제 없음, 1 = 작업 실패 또는 문제를 찾음 (검증 실패 · 중복 · 훑기 오류), 2 = 사용법 오류.
 // --json: 표준 출력에 JSON 하나 (기계용). 진단은 표준 오류로.
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>

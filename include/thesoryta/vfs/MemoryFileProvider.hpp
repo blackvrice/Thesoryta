@@ -9,6 +9,7 @@
 // 디렉터리는 파일 경로에서 저절로 생긴다 (빈 디렉터리는 없다).
 // 스레드 안전: 모든 메서드가 내부 잠금으로 동시 호출을 허용한다.
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <shared_mutex>

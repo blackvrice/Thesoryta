@@ -3,8 +3,20 @@
 #include <algorithm>
 #include <charconv>
 #include <cstring>
+#include <string>
+#include <type_traits>
 
 #include <axiontela/serialization/ByteStream.hpp>
+
+#if defined(_LIBCPP_VERSION)
+#include <cerrno>
+#include <cmath>
+#include <locale.h>
+#include <stdlib.h>
+#if defined(__APPLE__) || defined(__FreeBSD__)
+#include <xlocale.h>
+#endif
+#endif
 
 namespace thesoryta::inline THESORYTA_ABI_NAMESPACE {
 
@@ -134,8 +146,29 @@ std::string_view trim(std::string_view s) noexcept {
 
 template <class T>
 bool parseNumber(std::string_view s, T& out) {
-    const auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
-    return ec == std::errc{} && p == s.data() + s.size();
+#if defined(_LIBCPP_VERSION)
+    if constexpr (std::is_floating_point_v<T>) {
+        // libc++ 는 (LLVM 19 까지) 실수 from_chars 가 없어 "C" 로캘 고정 strtod_l 로 같은 문법만 받는다
+        if (s.empty() || s.front() == '+' || s.front() == ' ' || s.front() == '\t' ||
+            s.find_first_of("xX") != std::string_view::npos) {
+            return false;
+        }
+        static const locale_t cLocale = ::newlocale(LC_ALL_MASK, "C", locale_t{});
+        const std::string text(s);
+        char* end = nullptr;
+        errno = 0;
+        const f64 v = ::strtod_l(text.c_str(), &end, cLocale);
+        if (end != text.c_str() + text.size() || (errno == ERANGE && std::isinf(v))) {
+            return false;
+        }
+        out = static_cast<T>(v);
+        return true;
+    } else
+#endif
+    {
+        const auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
+        return ec == std::errc{} && p == s.data() + s.size();
+    }
 }
 
 std::string formatDouble(f64 v) {
