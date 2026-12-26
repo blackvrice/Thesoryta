@@ -30,7 +30,8 @@ public:
                 l->palette = ctx.dependency<TextAsset>(d.id);
             }
         }
-        return makeLoadResult<Level>(std::move(l), l->body.size());
+        const u64 bytes = l->body.size(); // 인자 평가 순서는 정해져 있지 않다 — l 을 옮기기 전에 읽는다
+        return makeLoadResult<Level>(std::move(l), bytes);
     }
 };
 
