@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(Thesoryta VERSION 0.2.0 DESCRIPTION "Cross-platform C++23 asset & resource management SDK" LANGUAGES CXX)
+project(Thesoryta VERSION 0.3.0 DESCRIPTION "Cross-platform C++23 asset & resource management SDK" LANGUAGES CXX)
 
 # Thesoryta — 독립 C++23 에셋 · 리소스 관리 SDK (Axiontela 기반). docs/ARCHITECTURE.md
 # 모듈 그래프: cmake/ThesorytaModuleGraph.cmake (단일 진실원)
@@ -53,8 +53,10 @@ else()
     include("${Axiontela_DIR}/AxiontelaConfigVersion.cmake")
     set(Axiontela_VERSION "${PACKAGE_VERSION}")
 endif()
-if(NOT Axiontela_VERSION VERSION_EQUAL THESORYTA_AXIONTELA_VERSION)
-    message(FATAL_ERROR "Thesoryta: Axiontela ${Axiontela_VERSION} found, lock file pins ${THESORYTA_AXIONTELA_VERSION}")
+string(REGEX MATCH "^[0-9]+\\.[0-9]+" _ax_found_mm "${Axiontela_VERSION}")
+string(REGEX MATCH "^[0-9]+\\.[0-9]+" _ax_lock_mm "${THESORYTA_AXIONTELA_VERSION}")
+if(NOT _ax_found_mm STREQUAL _ax_lock_mm)
+    message(FATAL_ERROR "Thesoryta: Axiontela ${Axiontela_VERSION} found, lock file requires ${_ax_lock_mm}.x ABI")
 endif()
 
 # --- 버전 헤더 (설치된다) -------------------------------------------------

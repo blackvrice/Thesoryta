@@ -3,7 +3,7 @@
 
 set(THESORYTA_TESTS_Core       unit/test_ids.cpp unit/test_content_hash.cpp)
 set(THESORYTA_TESTS_VFS        unit/test_virtual_path.cpp unit/test_vfs.cpp unit/test_local_provider.cpp)
-set(THESORYTA_TESTS_Registry   unit/test_metadata.cpp unit/test_registry.cpp unit/test_asset_index.cpp)
+set(THESORYTA_TESTS_Registry   unit/test_metadata.cpp unit/test_registry.cpp unit/test_asset_index.cpp unit/test_v0_3.cpp)
 set(THESORYTA_TESTS_Dependency unit/test_dependency.cpp)
 set(THESORYTA_TESTS_Cache      unit/test_memory_cache.cpp unit/test_disk_cache.cpp)
 set(THESORYTA_TESTS_Package    unit/test_package.cpp)
