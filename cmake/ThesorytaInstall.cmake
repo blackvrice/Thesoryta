@@ -17,6 +17,11 @@ foreach(_module IN LISTS THESORYTA_ENABLED_MODULES)
         FILES_MATCHING PATTERN "*.hpp")
 endforeach()
 install(FILES "${PROJECT_SOURCE_DIR}/include/thesoryta/asset.hpp" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/thesoryta" COMPONENT Development)
+if(EXISTS "${PROJECT_SOURCE_DIR}/include/thesoryta/adapters")
+    install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/thesoryta/adapters"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/thesoryta" COMPONENT Development
+        FILES_MATCHING PATTERN "*.hpp")
+endif()
 install(FILES "${THESORYTA_GENERATED_INCLUDE_DIR}/thesoryta/core/Version.hpp"
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/thesoryta/core" COMPONENT Development)
 
